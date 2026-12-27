@@ -122,7 +122,6 @@ struct Data {
     const AeroEngine* aeroOf(std::string_view nation, std::string_view id) const;
     const PlaneArms* armsOf(std::string_view nation, std::string_view id) const;
 };
-bool load(const std::string& folder, Data& d, std::string& error);
 
 // Aircraft.
 PlaneDraft usual(const Frame& f);

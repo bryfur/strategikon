@@ -11,7 +11,6 @@
 
 namespace savefile {
 namespace {
-constexpr char kMagic[8] = {'W', 'W', '2', 'S', 'A', 'V', 'E', '\n'};           // the line end shows a file mangled as text
 constexpr uint64_t kMost = 1ull << 32;                                          // no part is anywhere near this
 
 struct Out {
@@ -27,8 +26,8 @@ struct In {
 };
 
 // Magic, length of the header, header, its hash. Then for each part its bytes and their hash.
-bool header(const uint8_t* p, size_t n, Header& h, size_t& used, std::string& error) {
-    if (n < 16 || std::memcmp(p, kMagic, 8)) return error = "not a saved game", false;
+bool header(const uint8_t* p, size_t n, Header& h, size_t& used, std::string& error, const Signature& signature) {
+    if (n < 16 || std::memcmp(p, signature.data(), signature.size())) return error = "not a saved game", false;
     In in{p + 8, p + n};
     auto version = in.number<uint32_t>(), size = in.number<uint32_t>();
     if (version > kVersion) return error = "written by a newer version of the game", false;
@@ -66,19 +65,19 @@ const Part* File::find(const std::string& name) const {
     return nullptr;
 }
 
-std::vector<uint8_t> pack(const File& f) {
+std::vector<uint8_t> pack(const File& f, const Signature& signature) {
     Out h, o;
     h.text(f.head.commit), h.number(f.head.minutes), h.number(f.head.written), h.text(f.head.line), h.number(uint32_t(f.parts.size()));
     for (auto& p : f.parts) h.text(p.name), h.number(uint64_t(p.bytes.size()));
-    o.b.insert(o.b.end(), kMagic, kMagic + 8), o.number(kVersion), o.number(uint32_t(h.b.size()));
+    o.b.insert(o.b.end(), signature.begin(), signature.end()), o.number(kVersion), o.number(uint32_t(h.b.size()));
     o.b.insert(o.b.end(), h.b.begin(), h.b.end()), o.number(hash(h.b.data(), h.b.size()));
     for (auto& p : f.parts) o.b.insert(o.b.end(), p.bytes.begin(), p.bytes.end()), o.number(hash(p.bytes.data(), p.bytes.size()));
     return std::move(o.b);
 }
-bool unpack(const std::vector<uint8_t>& b, File& f, std::string& error) {
+bool unpack(const std::vector<uint8_t>& b, File& f, std::string& error, const Signature& signature) {
     File r;
     size_t at = 0;
-    if (!header(b.data(), b.size(), r.head, at, error)) return false;
+    if (!header(b.data(), b.size(), r.head, at, error, signature)) return false;
     for (auto& [name, size] : r.head.parts) {
         if (b.size() - at < 8 || size > b.size() - at - 8) return error = "the file is cut short", false;
         uint64_t check;
@@ -91,8 +90,8 @@ bool unpack(const std::vector<uint8_t>& b, File& f, std::string& error) {
     return true;
 }
 
-bool write(const std::string& path, const File& f, std::string& error) {
-    const std::vector<uint8_t> b = pack(f);
+bool write(const std::string& path, const File& f, std::string& error, const Signature& signature) {
+    const std::vector<uint8_t> b = pack(f, signature);
     const std::string fresh = path + ".new";
     FILE* o = std::fopen(fresh.c_str(), "wb");
     if (!o) return error = "cannot write " + fresh, false;
@@ -105,13 +104,13 @@ bool write(const std::string& path, const File& f, std::string& error) {
     std::remove(fresh.c_str());
     return error = "cannot write " + path, false;
 }
-bool read(const std::string& path, File& f, std::string& error) {
+bool read(const std::string& path, File& f, std::string& error, const Signature& signature) {
     std::vector<uint8_t> b;
-    return slurp(path, size_t(-1), b, error) && unpack(b, f, error);
+    return slurp(path, size_t(-1), b, error) && unpack(b, f, error, signature);
 }
-bool peek(const std::string& path, Header& h, std::string& error) {
+bool peek(const std::string& path, Header& h, std::string& error, const Signature& signature) {
     std::vector<uint8_t> b;
     size_t used;
-    return slurp(path, 65536, b, error) && header(b.data(), b.size(), h, used, error);
+    return slurp(path, 65536, b, error) && header(b.data(), b.size(), h, used, error, signature);
 }
 }  // namespace savefile

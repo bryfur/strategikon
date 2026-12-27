@@ -255,7 +255,7 @@ void Terrain::work() {
 static bool rim(double x, double y) {                                   // where share() of shaders/globe.glsl is less than 1
     double lon, lat;
     map::ball::lonLat(map::ball::fromChart(x, y), lon, lat);
-    return map::chartOf(x) ? map::ball::within(x, y, lon, lat) < map::ball::kFade : !map::ball::inner(lon, lat);
+    return map::chartOf(x) ? map::ball::within(x, y, lon, lat) < map::ball::coverage.fade : !map::ball::inner(lon, lat);
 }
 // Does the picture show land beyond the chart, or its fading rim?
 bool Terrain::beyond(const Camera& cam, double aspect) {
@@ -603,7 +603,7 @@ void Terrain::prepare(const Camera& cam, float width, float height, float share,
     if (globe.schemed() || away_) frame.globe[0] = 0;                            // one sheet in one scheme of colours: the chart knows countries only, not whose colony a land is
     frame.globe[1] = !globe.begun() ? 0.0f : frame.globe[0] < 1 || beyond(cam, width / height) ? 2.0f : 1.0f;      // 1: the chart fills the picture, and has only its sea from there
     frame.globe[2] = std::max({globe.least(0), globe.least(1), globe.least(2)}), frame.globe[3] = float(1 - flat);
-    frame.sheet[0] = float(map::ball::southern ? map::ball::kSouth : 34), frame.sheet[1] = float(map::ball::southern ? map::ball::kSouthWest : -25), frame.sheet[2] = float(map::chartOf(cam.x)), frame.sheet[3] = 0;
+    frame.sheet[0] = float(map::ball::southern ? map::ball::coverage.extensionSouth : map::ball::coverage.south), frame.sheet[1] = float(map::ball::southern ? map::ball::coverage.extensionWest : map::ball::coverage.west), frame.sheet[2] = float(map::chartOf(cam.x)), frame.sheet[3] = 0;
     if (map::chartOf(cam.x)) { double lon, lat; map::ball::lonLat(map::ball::fromChart(cam.x, cam.y), lon, lat), frame.sheet[3] = float(1 - Camera::ease(24, 31, lat)); }
     if (globe.begun()) frame.margin = 0;                               // the map does not end in a frame: the world goes on
     const bool comes = (Camera::held < 1 || Camera::shown < 1) && cam.dist < 6.3e6 && !away_;                 // the camera changes to this chart: what it will show is fetched
@@ -652,8 +652,8 @@ void Terrain::prepare(const Camera& cam, float width, float height, float share,
                 for (int q : four) w = std::min(w, lon[q]), e = std::max(e, lon[q]), s = std::min(s, lat[q]), n = std::max(n, lat[q]);
                 const double bow = d.size / kBlocks > 60000 ? 0.4 : 0.05;                   // between the corners a parallel bends
                 const auto [least, most] = std::minmax({in[at], in[at + 1], in[at + N], in[at + N + 1]});
-                if (chart_ ? most < -1.0e5 * bow : e < -25 - bow || w > 60 + bow || n < (map::ball::southern ? map::ball::kSouth : 34) - bow || s > 72 + bow) continue;
-                auto& runs = frame.globe[0] >= 1 && (chart_ ? least > map::ball::kFade + 1.0e5 * bow : map::ball::inner(w - bow, s - bow) && map::ball::inner(e + bow, n + bow)) ? inner_ : outer_;
+                if (chart_ ? most < -1.0e5 * bow : e < map::ball::coverage.west - bow || w > map::ball::coverage.east + bow || n < (map::ball::southern ? map::ball::coverage.extensionSouth : map::ball::coverage.south) - bow || s > map::ball::coverage.north + bow) continue;
+                auto& runs = frame.globe[0] >= 1 && (chart_ ? least > map::ball::coverage.fade + 1.0e5 * bow : map::ball::inner(w - bow, s - bow) && map::ball::inner(e + bow, n + bow)) ? inner_ : outer_;
                 if (!runs.empty() && runs.back().tile == i && runs.back().first + runs.back().count == block_[b]) runs.back().count += block_[b + 1] - block_[b];
                 else runs.push_back({i, block_[b], block_[b + 1] - block_[b]});
             }

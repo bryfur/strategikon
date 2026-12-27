@@ -73,8 +73,8 @@ std::string sumOf(const std::string& file) {
 }
 }  // namespace
 
-std::string lacks(const std::string& folder) {
-    if (!there(folder + "/europe.map")) return "There is no europe.map in it.";
+std::string lacks(const std::string& folder, const std::string& primary) {
+    if (!there(folder + "/" + primary)) return "There is no " + primary + " in it.";
     std::string out;
     int n = 0;
     for (const File& f : listed(folder)) if (const uint64_t have = there(folder + "/" + f.name); have != f.bytes) {
@@ -83,8 +83,8 @@ std::string lacks(const std::string& folder) {
     }
     return n > 4 ? out + "\nAnd " + std::to_string(n - 4) + " more." : out;
 }
-bool intact(const std::string& folder, const std::function<void(const std::string&, const char*)>& tell) {
-    bool good = there(folder + "/europe.map") > 0;
+bool intact(const std::string& folder, const std::string& primary, const std::function<void(const std::string&, const char*)>& tell) {
+    bool good = there(folder + "/" + primary) > 0;
     for (const File& f : listed(folder)) {
         const uint64_t have = there(folder + "/" + f.name);
         const bool same = have == f.bytes && sumOf(folder + "/" + f.name) == f.sum;

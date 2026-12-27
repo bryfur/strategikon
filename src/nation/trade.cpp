@@ -14,7 +14,7 @@ Abroad classOf(Mat m) { return m == Grain ? FromFood : m >= Avgas && m <= FuelOi
 
 // A purse is spent by the plan's shares; what one want does not take goes round again. Returns what is left.
 int64_t spend(int64_t pot, const int64_t (&want)[kAbroad], const int (&share)[kAbroad], int64_t (&got)[kAbroad]) {
-    return strategikon::resources::divide(want, share, kAbroad, pot, got, 8);
+    return strategikon::resources::divide(want, share, kAbroad, pot, got);
 }
 }  // namespace
 

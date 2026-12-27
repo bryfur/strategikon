@@ -26,8 +26,17 @@ bool held(const Doctrine& d, const Place& p, int32_t there) { return int64_t(our
 // Where the war is decided: the front, or the neutral border, with most behind it; whoever has neither fights where his ally does.
 int decides(const std::vector<Place>& places) {
     int best = -1;
-    for (const bool abroad : {false, true}) for (size_t i = 0; i < places.size() && (best < 0 || !abroad); ++i) if (const Place& p = places[i]; abroad ? p.kind == Kind::Abroad && p.duty > 0 : p.kind == Kind::Front || p.kind == Kind::Gate)
-        if (best < 0 || (abroad ? p.aim + p.duty > places[size_t(best)].aim + places[size_t(best)].duty : opposite(p) > opposite(places[size_t(best)]))) best = int(i);
+    for (size_t i = 0; i < places.size(); ++i) {
+        const Place& p = places[i];
+        if (p.kind != Kind::Front && p.kind != Kind::Gate) continue;
+        if (best < 0 || opposite(p) > opposite(places[size_t(best)])) best = int(i);
+    }
+    if (best >= 0) return best;
+    for (size_t i = 0; i < places.size(); ++i) {
+        const Place& p = places[i];
+        if (p.kind != Kind::Abroad || p.duty <= 0) continue;
+        if (best < 0 || p.aim + p.duty > places[size_t(best)].aim + places[size_t(best)].duty) best = int(i);
+    }
     return best;
 }
 struct Sum {

@@ -4,7 +4,7 @@
 #include <strategikon/workers.hpp>
 #include <array>
 #include <strategikon/archive.hpp>
-#include <strategikon/calendar.hpp>
+#include <strategikon/epoch.hpp>
 #include <strategikon/clock.hpp>
 #include <strategikon/pace.hpp>
 #include <strategikon/resources.hpp>
@@ -25,6 +25,10 @@ int main() {
     static_assert(Calendar::daysIn(1900, 2) == 28 && Calendar::daysIn(2000, 2) == 29);
     for (int day = -1000; day < 150000; ++day)
         CHECK(Calendar::dayOf(Calendar::dateOf(day)) == day);
+
+    constexpr Epoch scenario({2000, 2, 29});
+    static_assert(scenario.dayOf({2000, 2, 28}) == -1);
+    static_assert(scenario.dateOf(1).month == 3 && scenario.dateOf(1).day == 1);
 
     int now = 0, interval = 60, count = 0;
     double fraction = 1;
@@ -62,10 +66,24 @@ int main() {
     std::string error;
     CHECK(savefile::unpack(bytes, restored, error));
     CHECK(restored.find("terrain") && restored.find("terrain")->bytes == writer.out);
+    constexpr savefile::Signature islands{'I', 'S', 'L', 'A', 'N', 'D', 'S', '\n'};
+    const auto other = savefile::pack(file, islands);
+    CHECK(!savefile::unpack(other, restored, error));
+    CHECK(savefile::unpack(other, restored, error, islands));
+    CHECK(!savefile::unpack(bytes, restored, error, islands));
     bytes.back() ^= 1;
     CHECK(!savefile::unpack(bytes, restored, error));
     CHECK(restored.find("terrain")->bytes == writer.out);
 
+    for (int a = 0; a <= 5; ++a) for (int b = 0; b <= 5; ++b) for (int supply = 0; supply <= 12; ++supply) {
+        int64_t want[] = {a, b}, granted[2];
+        int weights[] = {1, 1};
+        const auto left = resources::divide(want, weights, 2, supply, granted);
+        CHECK(left == std::max(0, supply - a - b));
+        CHECK(granted[0] + granted[1] + left == supply);
+        CHECK(granted[0] <= a && granted[1] <= b);
+        if (a && b && supply == 1) CHECK(granted[0] == 1);
+    }
     int64_t needs[] = {1, 10, 10}, got[3];
     int weights[] = {4, 1, 1};
     CHECK(resources::divide(needs, weights, 3, 9, got) == 0);

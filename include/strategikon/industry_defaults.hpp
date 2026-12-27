@@ -1,4 +1,5 @@
 #pragma once
+#include "time.hpp"
 #include <string>
 namespace nation {
 inline constexpr int baseYear = STRATEGIKON_EPOCH_YEAR, baseMonth = 1;

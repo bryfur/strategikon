@@ -10,13 +10,13 @@ starting in 1680 with no map assets or WWII game checkout.
 
 Use CMake 3.22 or newer, GCC or Clang, and zstd development headers.
 To skip the industrial simulation compile checks, configure with
-`-DSTRATEGIKON_CHECK_MODULES=OFF`. The three runnable tests still build.
+`-DSTRATEGIKON_CHECK_MODULES=OFF`. Four tests still build. The default build also checks truncated map input and links all objects from the arsenal, physics and research modules into a test program.
 
 ```sh
 cmake -S . -B build
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-./build/archipelago
+./build/archipelago 1750-06-01
 ```
 
 ## Start a game
@@ -39,6 +39,22 @@ target_link_libraries(islands PRIVATE Strategikon::Command Strategikon::Runtime)
 * `Strategikon::Command` builds the strategic planner. The host supplies
   observations, objectives and movement costs.
 
+## Game configuration
+
+Use `strategikon::Epoch` to choose day zero from a scenario at runtime.
+`Gregorian<Year>` supplies a fixed January epoch when types and tables
+need a compile-time calendar. The industrial modules share a fixed epoch.
+The archive layout of their national sets also has fixed capacities.
+
+The last argument of savefile operations accepts a `savefile::Signature`.
+Pass the same eight bytes when writing, reading and listing your game's
+saves. Omitting the argument preserves the original WWII format.
+
+For a map module, pass the primary terrain filename to `map::lacks` and
+`map::intact`. The host provides the two projection planes, chart coverage
+and overlap functions declared in [ball.hpp](src/map/ball.hpp). The default
+renderer still expects two charts and matching shader constants.
+
 ## Larger simulations
 
 Use `strategikon_module(target module)` on a host library to compile engine
@@ -54,7 +70,9 @@ content loaders and policy functions at link time. A host can set
 Keep definitions consistent across all consumers of those types. See the
 [game integration](https://github.com/bryfur/the-weight-of-nations/blob/main/src/areas.cmake)
 for dependencies and adapters. Standalone checks compile the simulation
-modules. The game exercises the linked modules with historical data.
+modules. The game exercises the linked modules with historical data. The
+arsenal module owns catalogue lookups. The host loads equipment data.
+Research recommendations and historical content also belong to the host.
 
 [Graphics.cmake](cmake/Graphics.cmake) provides shader compilation, Vulkan
 and WebGPU backends and browser support. The host configures SDKs, windowing,

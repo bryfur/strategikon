@@ -115,7 +115,7 @@ void World::openTunnels(const std::string& path) {
     for (uint32_t n = r.get<uint32_t>(); n-- && r.ok();) {
         r.get<uint8_t>(), r.get<uint8_t>();
         const auto m = r.get<uint32_t>();
-        if (r.p + size_t(m) * 8 > r.end) break;
+        if (!r.require(m, 8)) break;
         p.resize(size_t(m) * 2), std::memcpy(p.data(), r.p, size_t(m) * 8), r.p += size_t(m) * 8;
         for (size_t i = 0; i + 3 < p.size(); i += 2) {
             const double x0 = p[i] / 10.0 + east(chart), y0 = p[i + 1] / 10.0, x1 = p[i + 2] / 10.0 + east(chart), y1 = p[i + 3] / 10.0, len = std::hypot(x1 - x0, y1 - y0);
@@ -492,7 +492,7 @@ void World::readLines(Reader& r, int32_t shift) {
     for (uint32_t n = r.get<uint32_t>(); n-- && r.ok();) {
         auto kind = r.get<uint8_t>(), rank = r.get<uint8_t>();
         auto m = r.get<uint32_t>();
-        if (r.p + size_t(m) * 8 > r.end) { r.p = r.end + 1; break; }
+        if (!r.require(m, 8)) break;
         pts.resize(size_t(m) * 2);
         std::memcpy(pts.data(), r.p, size_t(m) * 8), r.p += size_t(m) * 8;
         if (shift) for (size_t i = 0; i < pts.size(); i += 2) pts[i] += shift;

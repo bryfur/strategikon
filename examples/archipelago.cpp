@@ -1,12 +1,15 @@
 // A tiny headless game. Each morning the island council assigns coastguards
 // using reports of raiders, then moves one patrol toward its assignment.
 #include <command/command.hpp>
-#include <strategikon/calendar.hpp>
+#include <strategikon/epoch.hpp>
 #include <strategikon/clock.hpp>
 #include <cstdio>
 
-int main() {
-    using Date = strategikon::Gregorian<1680>;
+int main(int argc, char** argv) {
+    using Calendar = strategikon::Gregorian<1>;
+    int start = Calendar::dayOf(1680, 1, 1);
+    if (argc > 1 && !Calendar::read(argv[1], start)) return 2;
+    const strategikon::Epoch calendar(Calendar::dateOf(start));
     std::vector<command::Place> islands(3);
     islands[0].here = 12;
     islands[0].stays = 2;
@@ -37,7 +40,7 @@ int main() {
             }
             if (day == 10) defended = islands[1].here >= 8;
             std::printf("%s   harbour %d   north %d   south %d\n",
-                Date::words(day - 1).c_str(), islands[0].here, islands[1].here, islands[2].here);
+                calendar.words(day - 1).c_str(), islands[0].here, islands[1].here, islands[2].here);
             return true;
         }, [](int) { return true; }, [] { return false; });
     return time != 20 * 86400 || !defended || islands[2].here < 8 || islands[0].here < 2;

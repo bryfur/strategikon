@@ -1,11 +1,16 @@
 // One file for a whole game: a header a list can be made from without reading the rest, then parts, each with its length
 // and hash. Who makes a part knows what is in it (Campaign::save, Economy::save, Battle::save); the file does not.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace savefile {
+
+using Signature = std::array<char, 8>;
+// Keep existing saves readable. Other games can pass a distinct format identifier.
+inline constexpr Signature legacy{'W', 'W', '2', 'S', 'A', 'V', 'E', '\n'};
 
 constexpr uint32_t kVersion = 1;                                // of the container; every part has a version of its own
 
@@ -25,13 +30,13 @@ struct File {
 };
 
 // Under a new name first, then renamed over the old one: a full disk or a crash never costs the last good save.
-bool write(const std::string& path, const File& f, std::string& error);
+bool write(const std::string& path, const File& f, std::string& error, const Signature& signature = legacy);
 // All or nothing: a file that is cut short, damaged or from a newer program leaves `f` alone. `error` says which.
-bool read(const std::string& path, File& f, std::string& error);
-bool peek(const std::string& path, Header& h, std::string& error);                      // only the header, checked by its own hash
+bool read(const std::string& path, File& f, std::string& error, const Signature& signature = legacy);
+bool peek(const std::string& path, Header& h, std::string& error, const Signature& signature = legacy);                      // only the header, checked by its own hash
 
-std::vector<uint8_t> pack(const File& f);
-bool unpack(const std::vector<uint8_t>& bytes, File& f, std::string& error);
+std::vector<uint8_t> pack(const File& f, const Signature& signature = legacy);
+bool unpack(const std::vector<uint8_t>& bytes, File& f, std::string& error, const Signature& signature = legacy);
 uint64_t hash(const uint8_t* p, size_t n);
 
 }  // namespace savefile

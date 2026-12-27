@@ -197,9 +197,9 @@ inline double offCharts(double x, double y, bool asia) {
     const m::Dir c = m::fromChart(x, y);
     double lon, lat;
     m::lonLat(c, lon, lat);
-    const auto off = [&](double w, double s) { return std::hypot(std::max({w - lon, lon - 60, 0.0}) * std::cos(lat * m::kDeg), std::max({s - lat, lat - 72, 0.0})) * 111195; };
-    double d = off(-25, 34);
-    if (m::southern) d = std::min(d, off(m::kSouthWest, m::kSouth));
+    const auto off = [&](double w, double s) { return std::hypot(std::max({w - lon, lon - m::coverage.east, 0.0}) * std::cos(lat * m::kDeg), std::max({s - lat, lat - m::coverage.north, 0.0})) * 111195; };
+    double d = off(m::coverage.west, m::coverage.south);
+    if (m::southern) d = std::min(d, off(m::coverage.extensionWest, m::coverage.extensionSouth));
     if (asia && d > 0) m::toChart(1, c, x, y), d = std::min(d, std::max(0.0, -m::within(x, y, lon, lat)));
     return d;
 }
