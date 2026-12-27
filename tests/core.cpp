@@ -25,9 +25,11 @@ int main() {
         auto& op = book.front();
         op.members[0].observe(Assignment::Blocked, 15);
         CHECK(op.live() && op.count(Assignment::Blocked) == 1);
-        op.members[0].observe(Assignment::Reached, 18);
+        op.members[0].observe(Assignment::Reached, 18, 24);
+        CHECK(op.finished() == -1);
         supersede(book, 3, 40);
-        supersede(book, 5, 25);
+        supersede(book, 5, 25, 28);
+        CHECK(op.finished() == 28 && op.losses() == 13);
         CHECK(!op.live() && op.count(Assignment::Reached) == 1);
         CHECK(op.members[0].loss == 8 && op.members[1].loss == 5);
     }
