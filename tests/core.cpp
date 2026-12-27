@@ -1,3 +1,4 @@
+#include <strategikon/operations.hpp>
 #include <strategikon/dialogs.hpp>
 #include <strategikon/paged.hpp>
 #include <strategikon/search.hpp>
@@ -18,6 +19,18 @@
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #x); return 1; } } while (false)
 
 int main() {
+    {
+        using namespace strategikon::orders;
+        std::vector<Operation> book{{1, 12, {{3, 4, 10}, {5, 6, 20}}}};
+        auto& op = book.front();
+        op.members[0].observe(Assignment::Blocked, 15);
+        CHECK(op.live() && op.count(Assignment::Blocked) == 1);
+        op.members[0].observe(Assignment::Reached, 18);
+        supersede(book, 3, 40);
+        supersede(book, 5, 25);
+        CHECK(!op.live() && op.count(Assignment::Reached) == 1);
+        CHECK(op.members[0].loss == 8 && op.members[1].loss == 5);
+    }
     using namespace strategikon;
     using Calendar = Gregorian<1800>;
     static_assert(Calendar::dayOf(1800, 1, 1) == 0);
