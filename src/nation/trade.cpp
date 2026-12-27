@@ -14,7 +14,25 @@ Abroad classOf(Mat m) { return m == Grain ? FromFood : m >= Avgas && m <= FuelOi
 
 // A purse is spent by the plan's shares; what one want does not take goes round again. Returns what is left.
 int64_t spend(int64_t pot, const int64_t (&want)[kAbroad], const int (&share)[kAbroad], int64_t (&got)[kAbroad]) {
-    return strategikon::resources::divide(want, share, kAbroad, pot, got);
+    // A budget share is an authorization ceiling. Never round a purchase
+    // up to the next thousand. Unspent currency stays on the books and
+    // determines whether gold can be used for clearing purchases below.
+    std::fill_n(got, kAbroad, 0);
+    for (int round = 0; round < kAbroad && pot > 0; ++round) {
+        int64_t total = 0;
+        for (int i = 0; i < kAbroad; ++i)
+            if (got[i] < want[i]) total += std::max(1, share[i]);
+        if (!total) break;
+        const int64_t opening = pot;
+        for (int i = 0; i < kAbroad; ++i) {
+            if (got[i] >= want[i]) continue;
+            const auto paid = std::min(want[i] - got[i], mul(opening, std::max(1, share[i]), total));
+            got[i] += paid;
+            pot -= paid;
+        }
+        if (opening == pot) break;
+    }
+    return pot;
 }
 }  // namespace
 
