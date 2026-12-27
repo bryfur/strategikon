@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.22)
+project(Strategikon VERSION 0.1.0 LANGUAGES CXX)
+
+add_library(strategikon INTERFACE)
+add_library(Strategikon::Strategikon ALIAS strategikon)
+target_include_directories(strategikon INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(strategikon INTERFACE cxx_std_20)
+
+if(PROJECT_IS_TOP_LEVEL)
+  include(CTest)
+  if(BUILD_TESTING)
+    add_executable(strategikon_tests tests/allocation.cpp)
+    target_link_libraries(strategikon_tests PRIVATE Strategikon::Strategikon)
+    add_test(NAME allocation COMMAND strategikon_tests)
+  endif()
+endif()
