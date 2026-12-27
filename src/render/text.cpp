@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "text.hpp"
 #include <cstring>
 #include <fstream>
@@ -22,7 +23,7 @@ bool Text::init(Gpu& gpu, const std::string& font, Format colour, std::string& e
     uint32_t w = 0, h = 0;
     for (int face = 0; face < kFaces; ++face) {                 // the atlases go below one another in a single image
         std::span<const unsigned char> b = face ? builtIn(face) : std::span<const unsigned char>(own);
-        if (b.size() < 24 || std::memcmp(b.data(), "WW2FNT1", 8)) { error = "cannot read " + font; return false; }
+        if (b.size() < 24 || std::memcmp(b.data(), strategikon::profile::font, 8)) { error = "cannot read " + font; return false; }
         uint32_t n, aw, ah;
         std::memcpy(&n, &b[8], 4), std::memcpy(&aw, &b[12], 4), std::memcpy(&ah, &b[16], 4), std::memcpy(&range_[face], &b[20], 4);
         if (b.size() != 24 + size_t(n) * 40 + size_t(aw) * ah || (w && aw != w)) { error = font + " has the wrong size"; return false; }

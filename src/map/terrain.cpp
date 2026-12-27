@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "world_io.hpp"
 #include "ball.hpp"
 #include "parts.hpp"
@@ -101,7 +102,7 @@ void World::openNet(const std::string& path) {
     if (!p) return;
     NetHeader h;
     std::memcpy(&h, p, sizeof h);
-    const NetEntry* e = std::memcmp(h.magic, "WW2NET3", 8) ? nullptr : table<NetEntry>(*f, h.index, h.count, net_.index);
+    const NetEntry* e = std::memcmp(h.magic, strategikon::profile::network, 8) ? nullptr : table<NetEntry>(*f, h.index, h.count, net_.index);
     if (!e) { fprintf(stderr, "%s is not a road file of this version; drawing no roads\n", path.c_str()); return; }
     net_.entries = e, net_.count = h.count, net_.file = std::move(f);
     add(e, h.count * sizeof(NetEntry));
@@ -109,7 +110,7 @@ void World::openNet(const std::string& path) {
 
 void World::openTunnels(const std::string& path) {
     const std::vector<uint8_t> b = readFar(path);
-    if (b.size() < 12 || std::memcmp(b.data(), "WW2LIN1", 8)) return;
+    if (b.size() < 12 || std::memcmp(b.data(), strategikon::profile::tunnels, 8)) return;
     Reader r{b.data() + 8, b.data() + b.size()};
     std::vector<int32_t> p;
     for (uint32_t n = r.get<uint32_t>(); n-- && r.ok();) {
@@ -195,7 +196,7 @@ void World::add(const void* data, size_t bytes) {
 
 void World::openLand(const std::string& path) {
     const std::vector<uint8_t> b = chart ? readFar(path) : readWhole(path);
-    if (b.size() < 16 || std::memcmp(b.data(), "WW2LAND1", 8)) return;
+    if (b.size() < 16 || std::memcmp(b.data(), strategikon::profile::land, 8)) return;
     std::memcpy(&landSide, b.data() + 8, 4);
     land.resize(size_t(landSide) * landSide * 2);
     if (landSide > 8192 || ZSTD_decompress(land.data(), land.size(), b.data() + 16, b.size() - 16) != land.size()) land.clear(), landSide = 0;

@@ -1,6 +1,7 @@
 // The graphics card through WebGPU: Dawn when run natively, the browser's own when built with Emscripten. Differences from the Vulkan
 // one, all inside this file: constants are a uniform buffer with a moving offset; this frame's memory is written on the CPU and sent in one go;
 // timings come by the pass; 16-bit heights are kept as 32-bit floats, since the former cannot be filtered everywhere.
+#include <strategikon/profile.hpp>
 #include "render/gpu.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -157,7 +158,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     name = std::string(info.device.data, info.device.length) + " (WebGPU)", small = info.adapterType != wgpu::AdapterType::DiscreteGPU;
     // What we ask for beyond the least a browser offers. docs/webgpu.md says who has it. The same list is in web/index.html.
     std::vector<wgpu::FeatureName> want;
-    const bool least = std::getenv("WW2_LEAST");         // to test: as on a card with nothing beyond the default limits, and without BC7
+    const bool least = std::getenv(STRATEGIKON_ENV "LEAST");         // to test: as on a card with nothing beyond the default limits, and without BC7
     for (auto f : {wgpu::FeatureName::Float32Filterable, wgpu::FeatureName::RG11B10UfloatRenderable, wgpu::FeatureName::TextureCompressionBC, wgpu::FeatureName::TimestampQuery})
         if (i.adapter.HasFeature(f) && !(least && f == wgpu::FeatureName::TextureCompressionBC)) want.push_back(f);
     wgpu::Limits have, need;
@@ -176,7 +177,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     });
     wgpu::DawnTogglesDescriptor toggles;                // our own shaders index within bounds; a browser checks them all the same
     const char* off = "skip_validation";
-    if (!validate && std::getenv("WW2_UNCHECKED")) toggles.enabledToggleCount = 1, toggles.enabledToggles = &off, dd.nextInChain = &toggles;
+    if (!validate && std::getenv(STRATEGIKON_ENV "UNCHECKED")) toggles.enabledToggleCount = 1, toggles.enabledToggles = &off, dd.nextInChain = &toggles;
     i.wait(i.adapter.RequestDevice(&dd, wgpu::CallbackMode::WaitAnyOnly, [&](wgpu::RequestDeviceStatus s, wgpu::Device d, wgpu::StringView m) {
         if (s != wgpu::RequestDeviceStatus::Success) fail("no device", m);
         i.device = std::move(d);

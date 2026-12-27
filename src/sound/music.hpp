@@ -2,6 +2,7 @@
 // out while the next comes in; Programme decides what is played, and above all when nothing is. The pieces, how they are written and
 // where their files come from: docs/sound.md.
 #pragma once
+#include <strategikon/profile.hpp>
 #include "cue.hpp"
 #include <array>
 #include <atomic>
@@ -107,6 +108,6 @@ private:
     double eventAt_ = 0, lastEventAt_ = -1e9;
     float level_ = 1;                                           // of what plays
     bool picture_ = false;                                      // of an event, still on the table
-    uint32_t seed_ = 1936;
+    uint32_t seed_ = strategikon::profile::musicSeed;
 };
 }  // namespace sound

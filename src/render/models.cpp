@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "models.hpp"
 #include <algorithm>
 #include <atomic>
@@ -45,7 +46,7 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     if (pack_.models.empty() && !load(file, error)) return false;
     auto no = [&](const char* why) { error = std::string(why) + ": the simple shapes stay", raw_.clear(), pack_.close(); return false; };
     if (!gpu.bc7) return no("this graphics card cannot read the textures of the models (BC7)");
-    const char* few = std::getenv("WW2_PAGES");                          // for tests: how it goes with less room
+    const char* few = std::getenv(STRATEGIKON_ENV "PAGES");                          // for tests: how it goes with less room
     room_ = std::min(pack_.pages, few ? uint32_t(std::max(2, std::atoi(few))) : gpu.small ? kRoom / 2 << 2 * skip : kRoom);
     if (room_ > gpu.mostLayers) return no("this graphics card cannot take that many pages of textures");
     skip = std::clamp(skip, 0, int(pack_.mips) - 1);

@@ -2,6 +2,7 @@
 // each month. The rules in words, and which numbers are ours: docs/economy.md.
 #include "industry.hpp"
 #include <strategikon/resources.hpp>
+#include <strategikon/production.hpp>
 #include <algorithm>
 #include <utility>
 #include <cstring>
@@ -32,7 +33,7 @@ bool readDate(std::string_view t, int& day) {
     auto num = [&](size_t at, size_t n) { int v = 0; for (size_t i = at; i < at + n && i < t.size(); ++i) { if (t[i] < '0' || t[i] > '9') return -1; v = v * 10 + t[i] - '0'; } return v; };
     if ((t.size() != 7 && (t.size() != 10 || t[7] != '-')) || t[4] != '-') return false;
     Date d{num(0, 4), num(5, 2), t.size() == 10 ? num(8, 2) : 1};
-    if (d.year < 1900 || d.month < 1 || d.month > 12 || d.day < 1 || d.day > daysIn(d.year, d.month)) return false;
+    if (d.year < firstYear || d.month < 1 || d.month > 12 || d.day < 1 || d.day > daysIn(d.year, d.month)) return false;
     day = dayOf(d);
     return true;
 }
@@ -635,7 +636,7 @@ void Economy::shops(int dim) {
             int64_t per = D.steelShell(now_.month), price = mul(D.get("shell_price"), per, D.steelShell(kBase)), kg = rm * 1000 / std::max<int64_t>(1, price), full = kg;
             int64_t copper = part(per, D.copperShell(now_.month)), powder = D.get("powder_per_shell");
             Limit why = idle;
-            auto cap = [&](int64_t have, int64_t each, Limit l) { if (each > 0 && part(kg, each) > have) kg = mul(have, 1000, each), why = l; };
+            auto cap = [&](int64_t have, int64_t each, Limit l) { if (strategikon::production::constrain(kg, have, each, 1000)) why = l; };
             cap(use_[ForAmmo], per, BySteel), cap(std::max<int64_t>(0, stock_[Copper]) / 10, copper, ByCopper), cap(stock_[Explosive] / 5, powder, ByPowder);
             if (kg * 100 > full * 97) why = idle;
             now_.steelCould[ForAmmo] += part(full, per);
@@ -661,7 +662,7 @@ void Economy::shops(int dim) {
             const int64_t full = n;
             int64_t copper = part(g.steel, D.copperArms(now_.month)) / (s == CivilShop || s == RailShop ? 4 : 1);
             Limit l = idle;
-            auto cap = [&](int64_t have, int64_t each, Limit by) { if (each > 0 && part(n, each) > have) n = mul(std::max<int64_t>(0, have), 1000, each), l = by; };
+            auto cap = [&](int64_t have, int64_t each, Limit by) { if (strategikon::production::constrain(n, std::max<int64_t>(0, have), each, 1000)) l = by; };
             // Metals are common to all.
             cap(mul(pot, tooled_[i] * g.steel * 100 / std::max<int64_t>(1, g.price), std::max<int64_t>(1, heavy)), g.steel, BySteel), cap(stock_[Copper] / 10, copper, ByCopper);
             cap(stock_[Aluminium] / 10, g.aluminium, ByAluminium), cap(stock_[Rubber] / 10, g.rubber, ByRubber);

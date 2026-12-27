@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "globe.hpp"
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,7 @@ const char* const kNames[6] = {"ground", "coast", "shade", "cover", "area", "sno
 }
 
 void Globe::start(const std::string& file, map::World& world) {
-    if (std::getenv("WW2_NO_GLOBE")) return;
+    if (std::getenv(STRATEGIKON_ENV "NO_GLOBE")) return;
     if (world.globe) shared_ = world.globe;
     else shared_ = std::make_shared<map::Globe>(), shared_->open(file);
     there_ = !shared_->pictures.empty();

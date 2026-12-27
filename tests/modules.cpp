@@ -1,8 +1,13 @@
+#include <navy/navy.hpp>
 #include <arsenal/arsenal.hpp>
 #include <physics/going.hpp>
 #include <research/research.hpp>
 
 int main() {
+    navy::Book book;
+    book.ports.emplace_back();
+    book.ports.back().name = "Bay";
+    if (book.port("Bay") != 0 || book.port("Unknown") != -1) return 3;
     arsenal::Data catalogue;
     catalogue.guns.emplace_back();
     catalogue.guns.back().nation = "*";

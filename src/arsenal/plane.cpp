@@ -1,6 +1,7 @@
 // Aircraft: what another engine, other guns, more petrol, armour or bombs make of one that is known. As with tanks: an unchanged drawing is that aircraft, and only the difference is reckoned, by rules of thumb that are
 // ours and were held against changes that were really made (test_arsenal): the Bf 109 from E to F, the Spitfire from I to V, the Hurricane with four cannon, the M.C. 200 made into the 202.
 #include "arsenal.hpp"
+#include "cost.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -49,7 +50,7 @@ Plane plane(const Data& d, std::string_view nation, const PlaneDraft& p) {
     m.losses = int(std::lround(std::clamp(7 * std::pow(m.load / 850.0, 4) * (1 + 0.15 * (f.engines - 1)), 3.0, 60.0)));
     const double more = (m.hp - f.hp) * f.engines * 24.0 + a->price - a0->price + (p.tanks == 0 ? -400 : p.tanks == 2 ? 1800 : p.tanks == 3 ? 2600 : 0) + (p.armour == 1 ? 900 : p.armour == 2 ? 3500 + 0.4 * f.kg : 0);
     m.price = f.price + int(std::lround(more / 100)) * 100, m.steel = f.steel + int(std::lround((m.kg - f.kg) * 1.4 / 10)) * 10, m.aluminium = f.aluminium + int(std::lround((m.kg - f.kg - armour) * 0.7 / 10)) * 10;
-    m.hours = int(std::lround(m.price / (290.0 / 208) / 100)) * 100;
+    m.hours = int(std::lround(m.price / costPerHour / 100)) * 100;
     const PlaneDraft was = usual(f);
     const bool engine = e != e0, guns = a != a0, load = p.bombs != was.bombs;
     m.days = int(std::lround((50 + (engine ? 100 : 0) + (guns ? 40 : 0) + (p.tanks != 1 ? 30 : 0) + (p.armour ? 15 : 0) + (load ? 35 : 0) + (p.duty != was.duty ? 25 : 0)) * std::pow(f.kg / 3000.0, 0.2)));

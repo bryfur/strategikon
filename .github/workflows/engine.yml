@@ -21,3 +21,8 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
+      - name: Build an external consumer without engine tests
+        run: |
+          cmake -S examples/port -B port-build -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DBUILD_TESTING=OFF
+          cmake --build port-build --target port --parallel 3
+          ./port-build/port

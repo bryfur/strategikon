@@ -1,3 +1,4 @@
+#include "map/sky_format.hpp"
 #include "weather.hpp"
 #include <strategikon/time.hpp>
 #include "codec.hpp"
@@ -56,7 +57,7 @@ bool Weather::split(const std::string& path, const std::string& to, std::string&
         parts[k] = {8 + sizeof h + n * sizeof(Part) + all.size(), uint32_t(z.size()), 0}, all.insert(all.end(), z.begin(), z.end());
     }
     std::ofstream f(to, std::ios::binary);
-    f.write("WW2SKYP", 8), f.write(reinterpret_cast<const char*>(h), sizeof h), f.write(reinterpret_cast<const char*>(parts.data()), long(n * sizeof(Part))), f.write(reinterpret_cast<const char*>(all.data()), long(all.size())), f.close();
+    f.write(pagedSky, 8), f.write(reinterpret_cast<const char*>(h), sizeof h), f.write(reinterpret_cast<const char*>(parts.data()), long(n * sizeof(Part))), f.write(reinterpret_cast<const char*>(all.data()), long(all.size())), f.close();
     Weather back;
     const auto end = to.rfind(".parts");
     if (!f || end == std::string::npos || !back.open(to.substr(0, end), error) || !back.table_->file) return false;

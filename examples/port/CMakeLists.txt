@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(Port LANGUAGES C CXX)
+add_subdirectory(../.. strategikon)
+target_compile_definitions(strategikon INTERFACE STRATEGIKON_EPOCH_YEAR=1680)
+add_executable(port main.cpp)
+target_link_libraries(port PRIVATE Strategikon::Nation Strategikon::Sim Strategikon::States)

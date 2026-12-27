@@ -1,5 +1,6 @@
 // Fights beyond the chart. Guns and torpedoes are those of Europe, minute by minute (tactics.hpp), on an empty sea; before them come the aircraft of the carriers and of the shore, wave by wave. Shares and rates are ours, held against
 // what such days cost: Pearl Harbor, the end of Force Z, the Coral Sea, Midway (docs/oceans.md).
+#include <strategikon/profile.hpp>
 #include "tactics.hpp"
 #include <algorithm>
 #include <cmath>
@@ -138,7 +139,7 @@ int Navy::battle(const Shore& s, const std::vector<int>& a, const std::vector<in
             std::vector<uint8_t> who;
             for (int k : *side[e]) if (std::find(who.begin(), who.end(), squadrons[size_t(k)].nation) == who.end()) who.push_back(squadrons[size_t(k)].nation);
             std::string t;
-            for (size_t i = 0; i < who.size(); ++i) { const std::string& n = book->nations[who[i]]; t += (!i ? "" : i + 1 == who.size() ? " and " : ", ") + std::string(n.starts_with("United") || n == "Netherlands" || n == "Soviet Union" ? "the " : "") + n; }
+            for (size_t i = 0; i < who.size(); ++i) { const std::string& n = book->nations[who[i]]; t += (!i ? "" : i + 1 == who.size() ? " and " : ", ") + std::string(strategikon::profile::article(n) ? "the " : "") + n; }
             return t;
         };
         text = harbour ? "Aircraft of " + name(0) + " strike the ships " + (elsewhere_.starts_with("off ") ? "at " + elsewhere_.substr(4) : elsewhere_) + (asleep ? ", without a warning" : "") : "Battle " + elsewhere_;

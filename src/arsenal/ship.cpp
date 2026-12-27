@@ -1,6 +1,7 @@
 // Ships: what a few choices weigh, cost and take. The parts are weighed one by one (hull, engines, plates, turrets, what is on deck) and the ship is made so long that she carries them; then once more, because a longer
 // ship needs more of each. The sizes are ours, chosen so that ships that were built come out as they were (test_arsenal: Bismarck, King George V, Scharnhorst, Admiral Hipper, Southampton, Type 1936, Tribal, a Flower, VII C, IX, T, Ark Royal).
 #include "arsenal.hpp"
+#include "cost.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -78,7 +79,7 @@ Vessel vessel(const Data& d, std::string_view nation, const ShipDraft& s) {
     v.tons = int(std::lround(tons / step)) * step, v.length = int(std::lround(length)), v.beam = std::max(4, int(std::lround(beam))), v.draught = int(std::lround(deep * 10)), v.shaft = int(std::lround(shaft / 100)) * 100;
     v.steel = int(std::lround(steel * 1.25 / 10)) * 10;         // what is cut away
     v.price = int(std::lround(tons * o.hull * o.price + shaft * o.engine / 1000 * 8.2 * (kind == Escort ? 0.25 : 1) + plates * 4.2 + fixed * 9.0 * (kind == Escort ? 0.4 : 1) + tons * 0.055 * 9));
-    v.hours = int(std::lround(v.price / (290.0 / 208)));
+    v.hours = int(std::lround(v.price / costPerHour));
     static const double crew[] = {4.9, 4.6, 6.2, 4.7, 3.8, 1.12, 2.0};     // men for tons to the power of 0.55
     v.men = int(std::lround(crew[kind] * std::pow(tons, 0.55) * n.crew / 1000 * (0.94 + 0.06 * s.flak) + v.planes * 7.5));
     const double pace = (kind == Submarine ? n.boats : n.pace) / 1000.0;

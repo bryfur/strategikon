@@ -1,8 +1,9 @@
 // The file of models made in Blender (tools/assets), as the game reads it; nothing here needs a graphics card.
 // Written by tools/assets/common/pack.py: both must change together, and kVersion with them.
-// Layout: "WW2MODEL", version, number of sections, length of the file, 0; then for each section its kind, index, place, packed
+// Layout: strategikon::profile::models, version, number of sections, length of the file, 0; then for each section its kind, index, place, packed
 // and full length; then the sections, each packed by zstd with a checksum. All numbers little-endian.
 #pragma once
+#include <strategikon/profile.hpp>
 #include "map/source.hpp"
 #include <cstdlib>
 #include <cstdint>
@@ -70,7 +71,7 @@ struct Pack {
     // Reads the tables. False with a reason if there is no such file or it is not ours; then nothing is in it.
     bool open(const std::string& file, std::string& error);
     void close();
-    bool far() const { return file_ && (file_->far() || std::getenv("WW2_FAR")); }       // see map::Source; WW2_FAR=1 tries it with a file
+    bool far() const { return file_ && (file_->far() || std::getenv(STRATEGIKON_ENV "FAR")); }       // see map::Source; WW2_FAR=1 tries it with a file
     int find(std::string_view name) const;                              // -1: not here
     const char* text(uint32_t name) const { return names.data() + name; }
     int clip(int skeleton, std::string_view name) const;                // counted from 0 in `clips`; -1: none

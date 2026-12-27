@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "water.hpp"
 #include "map/world.hpp"
 #include <algorithm>
@@ -41,7 +42,7 @@ bool Water::read(map::World& world, const std::vector<std::string>& files) {
         if (b.size() >= sizeof h) {
             std::memcpy(&h, b.data(), sizeof h);
             std::vector<uint8_t> all(n * 2);
-            if (!std::memcmp(h.magic, "WW2SEA01", 8) && h.version == kSurvey && h.map == world.terrain() && h.packed == b.size() - sizeof h && ZSTD_decompress(all.data(), all.size(), b.data() + sizeof h, h.packed) == all.size()) {
+            if (!std::memcmp(h.magic, strategikon::profile::sea, 8) && h.version == kSurvey && h.map == world.terrain() && h.packed == b.size() - sizeof h && ZSTD_decompress(all.data(), all.size(), b.data() + sizeof h, h.packed) == all.size()) {
                 std::copy_n(all.begin(), n, links_.begin()), std::copy_n(all.begin() + long(n), n, place_.begin());
                 return true;
             }

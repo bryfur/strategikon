@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "pack.hpp"
 #include <algorithm>
 #include <cmath>
@@ -59,7 +60,7 @@ bool Pack::open(const std::string& file, std::string& error) {
     if (!file_) return no("not there");
     std::vector<uint8_t> room;
     const uint8_t* head = file_->read(0, 32, room);
-    if (!head || std::memcmp(head, "WW2MODEL", 8)) return no("not a file of models");
+    if (!head || std::memcmp(head, strategikon::profile::models, 8)) return no("not a file of models");
     uint32_t version, count;
     uint64_t whole;
     std::memcpy(&version, head + 8, 4), std::memcpy(&count, head + 12, 4), std::memcpy(&whole, head + 16, 8);

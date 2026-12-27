@@ -1,3 +1,4 @@
+#include <strategikon/profile.hpp>
 #include "less.hpp"
 #include "codec.hpp"
 #include "net.hpp"
@@ -43,7 +44,7 @@ Bytes packIndex(const uint8_t* rows, size_t bytes, uint32_t words, uint32_t size
 Bytes packVectors(const Bytes& f) {
     const uint8_t *p = f.data() + 8, *e = f.data() + f.size();
     auto text = [&] { p += 2 + get<uint16_t>(p); };
-    if (f.size() < 16 || std::memcmp(f.data(), "WW2VEC1", 8)) return {};
+    if (f.size() < 16 || std::memcmp(f.data(), strategikon::profile::vectors, 8)) return {};
     uint32_t n = get<uint32_t>(p);
     for (p += 4; n-- && p + 18 < e;) p += 16, text();
     n = get<uint32_t>(p);

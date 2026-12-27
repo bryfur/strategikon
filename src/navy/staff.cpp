@@ -1,6 +1,7 @@
 // What the commands of the navies do with their squadrons. Every three hours each looks at what it knows, at what its plan of the war says
 // (data/navy/plans.tsv: a first inclination with a weight) and at what there is to do, and takes what seems worth most. Nothing happens
 // here because a date has come, and nobody knows more than his own reports.
+#include <strategikon/profile.hpp>
 #include <strategikon/time.hpp>
 #include "navy.hpp"
 #include <cmath>
@@ -249,7 +250,7 @@ void Navy::think(const Shore& s, int k) {
         if (q.kind == Kind::Submarine && !(q.sea() && q.task.order != Order::Stay)) {
             int best = -1; double v = 0;
             const int base = book->basin(home.at);
-            for (size_t p = 0; p < book->ports.size(); ++p) if (const Port& e = book->ports[p]; !e.station && e.size >= 3 && s.enemies(me, holder(s, e))) { const double d = apart(home.at, e.at) / 1852; const int b = book->basin(e.at); if (d > c.range * 0.3 || (b >= 0 && b != base && (book->basins[size_t(b)].closed || (base >= 0 && book->basins[size_t(base)].closed == 2)))) continue; if (const double w = e.size * (0.5 + lot(k, 102, int(p) + hour / 48 * 512)) / (1 + d / 900) * (ocean && b >= 0 && book->basins[size_t(b)].name == "Atlantic" ? 4 : 1); w > v) v = w, best = int(p); }
+            for (size_t p = 0; p < book->ports.size(); ++p) if (const Port& e = book->ports[p]; !e.station && e.size >= 3 && s.enemies(me, holder(s, e))) { const double d = apart(home.at, e.at) / 1852; const int b = book->basin(e.at); if (d > c.range * 0.3 || (b >= 0 && b != base && (book->basins[size_t(b)].closed || (base >= 0 && book->basins[size_t(base)].closed == 2)))) continue; if (const double w = e.size * (0.5 + lot(k, 102, int(p) + hour / 48 * 512)) / (1 + d / 900) * (ocean && *strategikon::profile::patrolBasin && b >= 0 && book->basins[size_t(b)].name == strategikon::profile::patrolBasin ? 4 : 1); w > v) v = w, best = int(p); }
             // Large boats go out into the ocean where they can reach it: "the Channel as operations area must be reserved for small boats", and boats close to the coast "were less
             // successful than those in remote sea areas" (Dönitz's war log, October 1939).
             // Off the ways that lead there, clear of the harbours themselves and of narrow water, where the hunters are.
@@ -261,7 +262,7 @@ void Navy::think(const Shore& s, int k) {
                 const Point m = book->water.middle(w);
                 bool clear = true;
                 for (auto& o : book->ports) clear &= o.station || apart(o.at, m) > far * 0.3 || !s.enemies(me, holder(s, o));
-                if (!clear || (ocean && n < 20 && (book->basin(m) < 0 || book->basins[size_t(book->basin(m))].name != "Atlantic"))) continue;
+                if (!clear || (ocean && *strategikon::profile::patrolBasin && n < 20 && (book->basin(m) < 0 || book->basins[size_t(book->basin(m))].name != strategikon::profile::patrolBasin))) continue;
                 idea(Order::Raid, m, 45000, Why::Trade, 48);
                 break;
             }

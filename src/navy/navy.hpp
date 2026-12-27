@@ -667,6 +667,7 @@ private:
     Point hunting(const Shore& s, uint8_t nation, Point from) const;        // the nearest place on a way of the enemy's trade, within 250 km; {0, 0}: none
     Point fairway(int port, int who) const;     // a place on the ways that lead to a harbour, where mines pay; {0, 0} if there is none
     // trade.cpp
+    void tradeRoutes(const Shore& s);
     void trade(const Shore& s);                                 // what sails today, and who is sunk in this hour
     void sink(const Merchant& m, uint8_t by, Cause c, int second, const std::string& who, int squadron = -1);
     bool prey(const Shore& s, uint8_t hunter, const Merchant& m) const;

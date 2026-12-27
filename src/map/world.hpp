@@ -1,5 +1,6 @@
 // The map as the rest of the game sees it: terrain tiles at any level, lines, places, countries.
 #pragma once
+#include <strategikon/profile.hpp>
 #include "ball.hpp"
 #include "codec.hpp"
 #include "globe.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <list>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -215,7 +217,7 @@ public:
     uint64_t terrain() const { return terrain_; }               // of europe.map alone: heights, sea and cover, without streets, rivers or works
     bool lent = false;                                          // europe.same has given it the sums of another map: its squares are that one's, and are never made from its tiles
     uint64_t sum() const { return sum_; }                       // of the tables of all files beside the map that shape the land: another map, another number
-    std::string streetsFrom = "data/map/streets_1939.tsv";      // set it before open(), for tools that want the net as it is
+    std::string streetsFrom = strategikon::profile::streets;      // set it before open(), for tools that want the net as it is
     std::string folder;                                         // where its files lie, with the slash
 
     // What the battle and the campaign may ask about the ground. Any thread. All in map metres; whole lines come cut at
@@ -324,7 +326,7 @@ public:
         const int up = std::max(0, level - kRenewed), l = level - up;
         return renewed_[(((size_t(1) << 2 * l) - 1) / 3) + (size_t(y >> up) << l) + (x >> up)].load(std::memory_order_acquire) + epoch;
     }
-    int linesOf = 1339;                         // a further chart shows its borders, rivers and railways as they were on this day (1339: 1 September 1939): set it before open()
+    int linesOf = strategikon::profile::borderDay; // day used for dated chart features
     int since = INT32_MIN, until = INT32_MAX;   // and they are the same from the one day until before the other. For a day outside whoever draws opens it anew
     uint32_t epoch = 0;                         // before open(): higher than that of a World in whose place this one comes, so that its tiles are drawn anew
     int day() const { return day_; }
@@ -386,7 +388,9 @@ private:
     void raiseWoods(int level, uint32_t x, uint32_t y, Tile& out) const;
     void placeThings(int level, uint32_t x, uint32_t y, Tile& out, const Plots* plots, const std::vector<uint64_t>* ruins) const;
     void readLines(Reader& r, int32_t shift = 0);                           // shift: decimetres east, for a further chart's place on the table
-    bool readVectors(const std::string& path, std::string& error);
+    bool readTerrain(const std::string& path, std::string& error);
+    bool readVectors(const std::string& path, std::string& error,
+                     void (World::*extraTowns)() = nullptr, std::initializer_list<const char*> rails = {});
     void openNet(const std::string& path);
     void openLand(const std::string& path);
     void openForts(const std::string& path);

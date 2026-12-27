@@ -10,7 +10,9 @@ starting in 1680 with no map assets or WWII game checkout.
 
 Use CMake 3.22 or newer, GCC or Clang, and zstd development headers.
 To skip the industrial simulation compile checks, configure with
-`-DSTRATEGIKON_CHECK_MODULES=OFF`. Four tests still build. The default build also checks truncated map input and links all objects from the arsenal, physics and research modules into a test program.
+`-DSTRATEGIKON_CHECK_MODULES=OFF`. Five tests still build. The default suite also reads a synthetic map, checks
+truncated input and forces each simulation library into a separate link with
+only its declared dependencies.
 
 ```sh
 cmake -S . -B build
@@ -39,45 +41,86 @@ target_link_libraries(islands PRIVATE Strategikon::Command Strategikon::Runtime)
 * `Strategikon::Command` builds the strategic planner. The host supplies
   observations, objectives and movement costs.
 
+## Standalone simulation libraries
+
+Each name below is a CMake target under `Strategikon::`. Link only the
+modules you need. For example, `Strategikon::Navy` brings in
+`Strategikon::Map` and zstd. No historical game checkout is required.
+
+| Target | Provides | Other simulation targets |
+| --- | --- | --- |
+| Arsenal | Equipment design and catalogue lookups | |
+| Map | Terrain, vector maps, weather and projection | |
+| Nation | Industrial economy and production queue | |
+| Navy | Fleets, merchant routes and port access | Map |
+| Peace | Negotiations and settlement | States |
+| Physics | Movement, flight and damage | |
+| Research | Research projects | |
+| Scenario | Tactical field setup | Map, Sim |
+| Sim | Battles and company catalogues | |
+| States | Government and diplomacy | |
+| Units | Unit positions and roads | Physics, Map, Sim |
+
+The [port example](examples/port) is an independent CMake application.
+It starts in 1680, registers a power and a company, and builds cutters.
+
+```sh
+cmake -S examples/port -B port-build -DBUILD_TESTING=OFF
+cmake --build port-build --target port
+./port-build/port
+```
+
+## Production
+
+[Production recipes](include/strategikon/production.hpp) need only the
+header target. Assign your own resource IDs, including labour or machine
+time, and pass stocks and a recipe to `strategikon::production::run`.
+Each call makes as many whole batches as the inputs, output space and
+capacity permit. Outputs are available immediately. Call lines in a stable
+priority order and replenish per-turn budgets before the next turn.
+Invalid recipes leave stocks unchanged. An input and output may share a
+resource ID, but repeated IDs on the same side are invalid.
+
+The optional Nation module retains fixed industrial categories and save
+layouts. Its ammunition and equipment lines use the same stock constraint
+in thousandths. A host supplies its own economic data and decisions.
+
 ## Game configuration
 
-Use `strategikon::Epoch` to choose day zero from a scenario at runtime.
-`Gregorian<Year>` supplies a fixed January epoch when types and tables
-need a compile-time calendar. The industrial modules share a fixed epoch.
-The archive layout of their national sets also has fixed capacities.
+Use `strategikon::Epoch` for runtime scenario dates. For modules that
+share a fixed calendar, set `STRATEGIKON_EPOCH_YEAR` on the
+`strategikon` interface target before building. Keep definitions consistent
+across all consumers. Call `sim::define` before creating battles or worker
+threads to replace the minimal starting catalogue.
 
-The last argument of savefile operations accepts a `savefile::Signature`.
-Pass the same eight bytes when writing, reading and listing your game's
-saves. Omitting the argument preserves the original WWII format.
+The default [profile](include/strategikon/profile.hpp) uses STK file tags,
+the STRATEGIKON_ environment prefix and day zero for borders. A host can
+select its own header with `STRATEGIKON_PROFILE`. The default save signature
+has changed. To read older files use the original seven characters
+`WW2SAVE` followed by a newline as the last argument to savefile operations.
+The Weight of Nations retains those bytes through its profile.
 
-For a map module, pass the primary terrain filename to `map::lacks` and
-`map::intact`. The host provides the two projection planes, chart coverage
-and overlap functions declared in [ball.hpp](src/map/ball.hpp). The default
-renderer still expects two charts and matching shader constants.
+The standalone map reads one terrain file and one vector file per chart.
+Its two reference planes centre on the equator. The renderer assumes two
+charts with corresponding shader constants. Set the primary terrain
+filename when using `map::lacks` and `map::intact`.
 
-## Larger simulations
+## Custom host adapters
 
-Use `strategikon_module(target module)` on a host library to compile engine
-sources with the same flags and adapters as the game. For instance, a map
-library can add `strategikon_module(worldmap map)` and link zstd.
-Modules cover map and terrain, scenario setup, tactical simulation, physics,
-units, naval operations, industry (nation), states, peace, research, arsenal,
-command and sound. Use either the command module or the Command library.
+Use `strategikon_module(target module)` to compile the same sources with
+your own adapters in place of [standalone defaults](src/defaults). For
+example, the game supplies its chart boundaries, extra towns and railways,
+historical staff reports, strait rules and legacy save migrations.
+Use one implementation of each module in a program. Host loaders, scenario
+data, reports and historical decisions remain game responsibilities.
 
-These modules model industrial warfare. Some need the host to implement
-content loaders and policy functions at link time. A host can set
-`STRATEGIKON_EPOCH_YEAR` and supply a `STRATEGIKON_INDUSTRY_PROFILE` header.
-Keep definitions consistent across all consumers of those types. See the
-[game integration](https://github.com/bryfur/the-weight-of-nations/blob/main/src/areas.cmake)
-for dependencies and adapters. Standalone checks compile the simulation
-modules. The game exercises the linked modules with historical data. The
-arsenal module owns catalogue lookups. The host loads equipment data.
-Research recommendations and historical content also belong to the host.
+The [game integration](https://github.com/bryfur/the-weight-of-nations/blob/main/src/areas.cmake)
+shows how to set an industry profile, trade and weather policies, a labour
+cost per hour and embedded company tables for a native or browser build.
 
 [Graphics.cmake](cmake/Graphics.cmake) provides shader compilation, Vulkan
 and WebGPU backends and browser support. The host configures SDKs, windowing,
-assets, audio decoding dependencies and its own shaders. Existing map and
-save format identifiers are retained for compatibility.
+assets, audio decoding dependencies and its own shaders.
 
 ## Allocation example
 

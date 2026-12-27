@@ -1,13 +1,13 @@
 // Tanks. What a drawing changes in a hull that is known: docs/arsenal.md. Every size without a source beside it is ours; what they are set by are the tanks that were really changed: the
 // Panzer IV from 30 to 80 mm and to the long gun, the Sturmgeschütz, the Marder, the T-34 with 85 mm, the Panther (test_arsenal).
 #include "arsenal.hpp"
+#include "cost.hpp"
 #include "sim/duel.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace arsenal {
 namespace {
-constexpr double kHour = 290.0 / 208;                           // Reichsmark of work an hour: data/nation/start.tsv, rm_per_worker, and a month of 48 hours a week
 struct As { double road, cross, bears, weight, price, side, soft; };
 //                            road  cross bears weight price side soft
 constexpr As kAs[kPurposes] = {{1.00, 1.00, 1.00, 0.00, 1.00, 0.3, 1.0}, {0.90, 0.95, 1.06, 0.02, 0.98, 0.5, 1.1}, {1.10, 1.08, 0.96, -0.02, 1.03, 0.15, 1.0}, {0.98, 0.95, 1.02, -0.09, 0.88, 0.15, 1.0}};
@@ -77,7 +77,7 @@ Tank tank(const Data& d, std::string_view nation, const TankDraft& t) {
     more += (h.price + more) * (a.price / a0.price * (t.gear ? 1.03 : 1) - 1);
     m.price = h.price + int(std::lround(more / 100)) * 100;
     m.steel = h.steel + int(std::lround((m.kg - h.kg) * 1.75 / 100)) * 100;
-    m.hours = int(std::lround(m.price / kHour / 100)) * 100;
+    m.hours = int(std::lround(m.price / costPerHour / 100)) * 100;
     const TankDraft was = usual(d, h);
     const bool gun = t.gun != was.gun, front = t.front != was.front, other = e != e0, casemate = had && !m.turret;
     double days = 60 + (gun ? 75 : 0) + (front ? 30 : 0) + (other ? 90 : 0) + (t.gear ? 45 : 0) + (men != h.turret ? 45 : 0) + (t.radio ? 10 : 0) + (casemate ? 60 : t.purpose != was.purpose ? 20 : 0);

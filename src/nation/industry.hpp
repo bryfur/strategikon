@@ -1,9 +1,9 @@
-// Germany's war economy, from the day its files describe (Data::begins). One step is one day; decisions take effect the next morning.
+// Industrial economy, from the day its files describe (Data::begins). One step is one day; decisions take effect the next morning.
 // No graphics, files or clocks here: Economy::day() is a function of its state, the policy and what the fronts ask
 // for. Stored state is integers. What the numbers mean and where they come from: docs/economy.md, data/nation/*.tsv.
 //
-// Units: materials and ammunition in kilograms, equipment in thousandths of a piece, money in thousands of 1941
-// Reichsmark, men in heads, shares in thousandths.
+// Units: materials and ammunition in kilograms, equipment in thousandths of a piece, money in thousands of
+// currency units, men in heads, shares in thousandths.
 //
 // The campaign calls day() once a day with what the fronts need and lost, and gets back what reaches them, which new
 // divisions are ready, and how far the railway troops got. load.cpp fills Data from the files.
@@ -343,6 +343,8 @@ struct Work {
 };
 
 // What came of an answer: one line of the books, as it was reckoned with it and without it when he signed, and as it is on that day.
+inline int patternOf(const Data& d, const Work& w, int day) { return w.amount > 0 && size_t(w.amount) <= d.patterns.size() ? int(w.amount) - 1 : d.coming(w.what, day); }      // of a division
+
 struct Echo { int32_t code = 0, answer = 0, line = 0, day = 0, signedOn = 0, spare = 0; int64_t with = 0, without = 0, came = -1; };      // code: the question's; line: of kEchoed; values in thousandths; came: -1 before the day
 
 class Economy {
