@@ -155,7 +155,7 @@ private:
 };
 
 // ---- Orders ---------------------------------------------------------------------------------------------------
-enum class Order : uint8_t { Hold, Move, Assault, FallBack };
+enum class Order : uint8_t { Hold, Move, Assault, FallBack, Advance };
 enum class Mission : uint8_t { Hold, Attack, Reserve, Support, Scout, Withdraw };
 
 struct Task {                                                   // one line of a plan
@@ -352,6 +352,9 @@ struct Company {
     uint64_t bridge = 0;                                        // of engineers: the bridge at which the player has sent them to lay charges, by Bridge::id; 0: none
     int8_t loud = 0;                                            // of a battery, in keen battles: minutes it has fired from this place, less those it was silent: who fires long is found by ear and by its flashes
     int found = -10000, halted = -10000;                        // the minute the enemy last made out where it is; the minute it last moved
+    struct Waypoint { Order order; int32_t x, y; }; // metres, executed in order after the current leg
+    static constexpr size_t kQueue = 12;
+    std::vector<Waypoint> route;
     struct Told { Order order = Order::Hold; int32_t x = 0, y = 0; int at = -1; std::vector<int32_t> path; } told;     // an order on its way: metres, tick
     int vehiclesRunning() const { return running[0] + running[1] + running[2]; }
     bool gone() const { return state >= State::Gone; }           // it takes no more part, lost or not
@@ -500,6 +503,7 @@ public:
     static std::string sceneOf(const std::vector<uint8_t>& bytes);      // which ground to put there first; empty if it is no battle
     void order(int company, Order o, int32_t xMetres, int32_t yMetres, int delay);
     // The player's orders: player.cpp
+    bool enqueue(int company, Order order, int32_t x, int32_t y);
     void tell(int company, Order o, int32_t xMetres, int32_t yMetres, int delay);       // held from now on; goes on as before until the order is there
     // A word on the spot. It arrives after callDelay() seconds: a runner takes twice as long as the radio, and fire slows both.
     void call(int company, Word w, int target = -1);

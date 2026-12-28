@@ -785,6 +785,9 @@ void Battle::move(int i, bool contact) {
     if (c.state == State::Stalled) { if (!contact) rest(c, tick - c.updated); return; }
     if ((c.under(Word::Halt, tick) || c.under(Word::Down, tick)) && c.state == State::Ready) return;
     const CompanyType& ty = types[c.type];
+    // Attack-move pauses for an acquired target and resumes when fire stops.
+    if (contact && c.order == Order::Advance && c.state == State::Ready && c.fired &&
+        size_t(c.target) < companies.size() && effective(companies[size_t(c.target)])) return;
     // Who only marches does not walk into an enemy: he goes to ground at rifle range, machine guns and guns where they can work
     // or where they are out of it, and goes on when the way is free. Going in is what an assault is for. Distances ours.
     if (contact && c.order == Order::Move && c.state == State::Ready && (!armoured(c) || ty.branch == Branch::ArmouredCar) && !c.under(Word::Push, tick)) {
@@ -942,6 +945,7 @@ uint64_t Battle::hash(bool shelled) const {
         uint64_t h = c.id + 1;
         auto in = [&](int64_t v) { h = mix(h ^ uint64_t(v)) + 0x9e3779b97f4a7c15ull; };
         in(c.x), in(c.y), in(c.men), in(c.suppression), in(c.cohesion), in(c.seen), in(int(c.state)), in(int(c.order)), in(c.dug), in(c.fatigue), in(c.reserve), in(c.captured), in(c.cut), in(int64_t(c.path.size()));
+        for (const auto& q : c.route) in(int(q.order)), in(q.x), in(q.y);
         for (int k = 0; k < kKinds; ++k) in(c.running[k]), in(c.broken[k]), in(c.wrecked[k]);
         for (int g = 0; g < kGroups; ++g) in(c.arms[g]), in(c.ammo[g]);
         in(c.press), in(c.since.lost), in(c.since.machines), in(c.since.noise), in(c.since.flank), in(int(c.word)), in(c.wordUntil), in(c.wordAt), in(c.candles), in(c.call.at), in(int(c.call.word));

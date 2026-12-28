@@ -12,7 +12,7 @@ namespace sim {
 namespace {
 constexpr char kMagic[7] = {'W', 'W', '2', 'B', 'A', 'T', 'T'};      // and the version, a digit: 2 has beats, words and fire in the air, 3 any number of weapons, 4 the day the war began, 5 shelled ground, 6 guns from outside, 7 the evenings of staffs, 8 works, wire and mines, 9 bridges, 10 (a colon) bridges to be spared, raids that have picked their mark, aircraft lost; 11, a semicolon: the names of its types and weapons; 12, a smaller-than sign: how strong the enemy looked; 13, an equals sign: the bridge at which engineers were sent to lay charges; 14, a greater-than sign: each side's own wish that a bridge be spared, and what it has seen of the other's charges; 15, a question mark: works that belong to their place; 16, an at sign: when batteries halted and men were found, attacks without a fire plan; 17, an A: what the player has said to a staff, batteries found by their fire
 
-constexpr int kVersion = 17;
+constexpr int kVersion = 18; // direct routes and attack-move
 
 struct Writer : strategikon::archive::Writer { int version = kVersion; };
 struct Reader : strategikon::archive::Reader {
@@ -57,6 +57,7 @@ template <class A> void Battle::visit(A& a, bool studies) {
         if (a.version >= 14) all(c.work, c.worksX, c.worksY);
         if (a.version >= 16) all(c.found, c.halted);
         if (a.version >= 17) a.number(c.loud);
+        if (a.version >= 18) a.list(c.route, [&](Company::Waypoint& q) { all(q.order, q.x, q.y); });
     });
     a.list(battalions, [&](Battalion& b) {
         a.text(b.name), indices(b.companies), plan(b.plan), plan(b.coming), cues(b.cues), cues(b.comingCues);
@@ -136,9 +137,12 @@ bool Battle::sound() const {
     for (const Outside& g : outside) ok &= side(g.side) && in(g.weapon, 0, weaponCount()) && g.rounds >= 0 && g.guns >= 0 && g.spread >= 0;
     for (const Hit& t : landing) ok &= in(t.shooter, 0, nc) && in(t.target, 0, nc) && in(t.weapon, 0, weaponCount()) && in(t.kind, 0, kKinds);
     for (const Company& c : companies) {
-        ok &= in(c.type, 0, nt) && in(c.battalion, -1, nb) && side(c.side) && in(c.knownAs, -1, nt) && in(c.target, -1, nc) && uint8_t(c.state) <= uint8_t(State::Left) && uint8_t(c.order) <= uint8_t(Order::FallBack);
-        ok &= uint8_t(c.word) <= uint8_t(Word::Back) && uint8_t(c.call.word) <= uint8_t(Word::Back) && uint8_t(c.resume.order) <= uint8_t(Order::FallBack) && in(c.wordAt, -1, nc);
+        ok &= in(c.type, 0, nt) && in(c.battalion, -1, nb) && side(c.side) && in(c.knownAs, -1, nt) && in(c.target, -1, nc) && uint8_t(c.state) <= uint8_t(State::Left) && uint8_t(c.order) <= uint8_t(Order::Advance);
+        ok &= uint8_t(c.word) <= uint8_t(Word::Back) && uint8_t(c.call.word) <= uint8_t(Word::Back) && uint8_t(c.resume.order) <= uint8_t(Order::Advance) && in(c.wordAt, -1, nc);
         ok &= in(c.works, 0, 5001) && in(c.posts, 0, 101) && (c.posts > 0) == (c.works > 0) && in(c.wire, 0, 1001) && in(c.mines, 0, 1001);
+        ok &= c.route.size() <= Company::kQueue;
+        for (const auto& q : c.route) ok &= (q.order == Order::Move || q.order == Order::Assault || q.order == Order::Advance) &&
+            q.x >= 0 && q.y >= 0 && ground.inside(q.x / ground.cell, q.y / ground.cell);
         ok &= c.path.size() % 2 == 0 && c.told.path.size() % 2 == 0 && c.men >= 0 && (c.gone() || (c.updated >= 0 && c.updated <= tick + 1));
     }
     for (const Battalion& b : battalions) {

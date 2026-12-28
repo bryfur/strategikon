@@ -13,11 +13,31 @@ void Battle::byHand(int battalion) {
     for (const Event& e : events) if (e.battalion == battalion && e.company < 0 && e.text == kByHand) return;
     say(kByHand, battalion);
 }
+// Only direct routes can be extended. A first waypoint takes control immediately.
+bool Battle::enqueue(int i, Order o, int32_t x, int32_t y) {
+    if (size_t(i) >= companies.size() || x < 0 || y < 0 || !ground.inside(x / ground.cell, y / ground.cell)) return false;
+    auto& c = companies[size_t(i)];
+    if (!effective(c) || c.route.size() >= Company::kQueue || (o != Order::Move && o != Order::Advance && o != Order::Assault)) return false;
+    const bool append = c.held && (!c.path.empty() || !c.route.empty() || c.told.at >= 0);
+    int32_t fromX = c.x / 10, fromY = c.y / 10;
+    if (!c.route.empty()) fromX = c.route.back().x, fromY = c.route.back().y;
+    else if (append && c.told.at >= 0) fromX = c.told.x, fromY = c.told.y;
+    else if (append) fromX = c.goalX / 10, fromY = c.goalY / 10;
+    if (!ground.prepared()) ground.prepare();
+    std::vector<int32_t> path;
+    const auto mover = types[c.type].vehicles[0].vehicle >= 0 ? std::max(moverOf(c), Mover::Light) : Mover::Men;
+    if (!ground.path(fromX, fromY, x, y, mover, path)) return false;
+    if (append) c.route.push_back({o, x, y});
+    else tell(i, o, x, y, 0);
+    return true;
+}
+
 // An order for one company. Until it arrives, the company goes on with what it is doing.
 void Battle::tell(int i, Order o, int32_t x, int32_t y, int delay) {
     Company& c = companies[size_t(i)];
     byHand(c.battalion);
     if (c.battalion >= 0 && battalions[size_t(c.battalion)].hq >= 0) std::erase(headquarters[size_t(battalions[size_t(c.battalion)].hq)].kept, c.battalion);
+    c.route.clear();
     c.held = true, c.bridge = 0;
     if (delay == 0 && effective(c)) {
         // Direct control replaces pending instructions even between simulation pulses.
@@ -64,6 +84,17 @@ void Battle::heed(int i) {
             if (w == Word::Back) backToCover(i);
         }
     }
+    if (!effective(c) || !c.held) c.route.clear();
+    if (c.held && c.state == State::Ready && c.path.empty() && c.told.at < 0 && !c.route.empty()) {
+        // Recheck the leg: a bridge could have fallen since the route was given.
+        auto rest = std::move(c.route);
+        c.route.clear();
+        const auto next = rest.front();
+        if (enqueue(i, next.order, next.x, next.y)) {
+            rest.erase(rest.begin());
+            c.route = std::move(rest);
+        } else say(c.name + " cannot reach the next waypoint", c.battalion);
+    }
     if (c.held && c.state == State::Ready && c.path.empty()) c.order = Order::Hold;         // arrived: dig in
     sync(size_t(i));
 }
@@ -105,7 +136,7 @@ void Battle::backToCover(int i) {
 
 // Back to their battalions: to where the rest of it is, or if all of it was away, to where its task wants it.
 void Battle::release(const std::vector<int>& who) {
-    for (int i : who) companies[size_t(i)].held = false, companies[size_t(i)].told.at = -1, companies[size_t(i)].told.path.clear();
+    for (int i : who) companies[size_t(i)].route.clear(), companies[size_t(i)].held = false, companies[size_t(i)].told.at = -1, companies[size_t(i)].told.path.clear();
     for (int i : who) {
         Company& c = companies[size_t(i)];
         if (c.battalion < 0 || !effective(c)) continue;
@@ -179,7 +210,7 @@ void Battle::replan(int battalion, std::vector<Task> plan, std::vector<Cue> cues
     byHand(battalion);
     if (b.hq >= 0) std::erase(headquarters[size_t(b.hq)].kept, battalion);
     b.wake = std::min(b.wake, b.arrives);                       // it may be far from everything and asleep
-    for (int i : b.companies) companies[size_t(i)].held = false, companies[size_t(i)].told.at = -1;
+    for (int i : b.companies) companies[size_t(i)].route.clear(), companies[size_t(i)].held = false, companies[size_t(i)].told.at = -1;
 }
 // The new plan is here. If it changes what the battalion is doing now, the companies stop, unless there is something new to do.
 void Battle::receive(Battalion& b) {
@@ -241,7 +272,7 @@ void Battle::leave(const std::vector<int>& who) {
     for (int i : who) {
         Company& c = companies[size_t(i)];
         if (c.gone()) continue;
-        c.state = State::Left, c.path.clear(), c.moving = c.fired = false, c.target = -1, c.held = false, c.told.at = c.call.at = -1, c.word = Word::None;
+        c.state = State::Left, c.route.clear(), c.path.clear(), c.moving = c.fired = false, c.target = -1, c.held = false, c.told.at = c.call.at = -1, c.word = Word::None;
         forget(i);
     }
     changed();                                                  // fire of theirs, or at them, ends by itself
