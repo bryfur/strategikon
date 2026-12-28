@@ -21,7 +21,7 @@ wgpu::Surface surfaceOf(const wgpu::Instance& instance, SDL_Window* window);    
 namespace {
 constexpr uint64_t kRing = 24 << 20;
 constexpr uint32_t kBuffers = 8, kQueries = 32, kFrameBlock = 512;
-[[maybe_unused]] constexpr int kFrames = 2;           // on their way at once; a browser keeps count itself
+constexpr int kFrames = 2;                              // bound the number of submitted frames on every platform
 constexpr int kTimers = 4;
 #ifdef __EMSCRIPTEN__
 constexpr wgpu::CallbackMode kLater = wgpu::CallbackMode::AllowSpontaneous;      // from the browser's own loop, between our frames
@@ -263,7 +263,11 @@ Gpu::~Gpu() {
 
 bool Gpu::begin() {
     Impl& i = *i_;
-#ifndef __EMSCRIPTEN__                                  // a browser calls us when it wants a frame, and does not let us wait
+#ifdef __EMSCRIPTEN__
+    // The completion callbacks run between animation frames. Yield instead of
+    // waiting here or adding more work behind frames the player has yet to see.
+    if (i.pending >= kFrames) return false;
+#else
     while (i.pending >= kFrames) i.instance.ProcessEvents();
 #endif
     for (auto& t : i.oldTextures) t.Destroy();
