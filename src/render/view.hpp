@@ -204,7 +204,7 @@ inline double offCharts(double x, double y, bool asia) {
     return d;
 }
 // How low the camera may go there: on a chart down to the men, beyond it only as far as the globe still has something to show. The floor rises like a slope behind the chart's edge.
-inline double lowest(double x, double y, bool asia) { return std::clamp(offCharts(x, y, asia) * 0.6, 120.0, Camera::kGlobe); }
+inline double lowest(double x, double y, bool asia, double minimum = 120.0) { return std::clamp(offCharts(x, y, asia) * 0.6, minimum, Camera::kGlobe); }
 // Off the poles, where there is no north, and off the one point the chart does not have.
 inline void keepOnEarth(Camera& cam) {
     namespace m = map::ball;

@@ -18,7 +18,23 @@ void Battle::tell(int i, Order o, int32_t x, int32_t y, int delay) {
     Company& c = companies[size_t(i)];
     byHand(c.battalion);
     if (c.battalion >= 0 && battalions[size_t(c.battalion)].hq >= 0) std::erase(headquarters[size_t(battalions[size_t(c.battalion)].hq)].kept, c.battalion);
-    c.held = true, c.bridge = 0, c.told = {o, x, y, tick + delay, {}};
+    c.held = true, c.bridge = 0;
+    if (delay == 0 && effective(c)) {
+        // Direct control replaces pending instructions even between simulation pulses.
+        c.told = {};
+        c.moving = false;
+        if (c.call.word == Word::FireAt) c.call = {};
+        if (c.word == Word::FireAt) c.word = Word::None;
+        order(i, o, x, y, 0);
+        // The staff ignores small adjustments to a formation. A player's short
+        // move still needs a route through passable terrain.
+        if (o != Order::Hold && c.path.empty() && (x != c.x / 10 || y != c.y / 10)) {
+            if (!ground.path(c.x / 10, c.y / 10, x, y, moverOf(c), c.path)) c.path.clear();
+            if (size_t(i) < work_.quick.size()) sync(size_t(i));
+        }
+        return;
+    }
+    c.told = {o, x, y, tick + delay, {}};
     if (std::abs(x * 10 - c.x) + std::abs(y * 10 - c.y) >= 400 && !ground.path(c.x / 10, c.y / 10, x, y, types[c.type].vehicles[0].vehicle >= 0 ? std::max(moverOf(c), Mover::Light) : Mover::Men, c.told.path)) c.told.path.clear();
     if (size_t(i) < work_.quick.size()) sync(size_t(i));
 }
