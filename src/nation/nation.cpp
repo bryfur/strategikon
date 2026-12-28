@@ -612,7 +612,7 @@ void Economy::materials(int dim) {
 }
 
 // ---- The shops ------------------------------------------------------------------------------------------------
-void Economy::shops(int dim) {
+void Economy::shops(int dim, const Demand& demand) {
     const Data& D = *data;
     int64_t today[kDesigns] = {};                               // finished and brought to the depots
     int64_t skilled = workers(Arms) - green_ / 2;
@@ -626,7 +626,8 @@ void Economy::shops(int dim) {
     for (int s = 0; s < kShops; ++s) {
         // Presses, armour plate, engines and foremen do not follow the floor for ever: past a share of the whole industry
         // only a third of what is added counts.
-        const int64_t most = part(all, D.get("floor_useful_most")), useful = s == CivilShop || floor_[s] <= most ? floor_[s] : most + (floor_[s] - most) / 3;
+        const int64_t available = floor_[s] - std::clamp<int64_t>(demand.unavailable[s], 0, floor_[s]);
+        const int64_t most = part(all, D.get("floor_useful_most")), useful = s == CivilShop || available <= most ? available : most + (available - most) / 3;
         int64_t rm = part(part(useful, pace), 1000 - bombedShop_[s]) * 1000 / dim;              // Reichsmark of work today
         if (lab_.shop[s]) rm = part(rm, std::max(0, 1000 + lab_.shop[s]));                     // prototypes and tools for what is to come; and what the laboratories have made easier
         // Radios, optics, ball bearings and electrical gear come from the shops counted with the civilian branch.
@@ -951,7 +952,7 @@ Supply Economy::day(const Demand& demand) {
     Supply s;
     railway(demand, dim);
     materials(dim);
-    shops(dim);
+    shops(dim, demand);
     fronts(demand, s, dim);
     troops(demand, s, dim);
     if (!works_.empty()) worked();

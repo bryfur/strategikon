@@ -242,6 +242,7 @@ std::vector<std::pair<std::string, int64_t>> list(const Policy& p, const Data& d
 
 // ---- Between the economy and the campaign ---------------------------------------------------------------------
 struct Demand {                                 // for one day
+    int64_t unavailable[kShops] = {};          // installed factory space that cannot be used today, in shopFloor units
     struct {
         int64_t shells[kShells] = {};           // kilograms to be replaced
         int64_t fuel[3] = {};                   // aviation spirit, petrol, diesel, kilograms
@@ -333,7 +334,7 @@ struct Work {
     enum Kind : int32_t { Raise, Turn, Pieces, Store, Floor, kWorks };       // a new division; one that becomes another kind; weapons of a model; shells laid by; more floor for a shop
     int32_t id = 0, kind = Raise;
     int32_t what = 0;                           // the type of division; of the last two nothing and the shop; else the model
-    int32_t place = -1, number = 0;             // of a division: the square of its town, and its number in the army. The campaign's
+    int32_t place = -1, number = 0;             // campaign site for training or construction, and division number
     int32_t formation = -1;
     int32_t begun = 0, done = -1;               // days
     int32_t promised = -1, part = 0;            // the day the staff reckoned with when he began it, kStruck: he has struck it off, and what has its steel is built all the same; thousandths of what is moved for all of them together: arrange()
@@ -486,7 +487,7 @@ private:
     void monthEnds();
     void materials(int dim);
     void railway(const Demand& d, int dim);
-    void shops(int dim);
+    void shops(int dim, const Demand& demand);
     void people(int dim);
     void troops(const Demand& d, Supply& s, int dim);
     void fronts(const Demand& d, Supply& s, int dim);
