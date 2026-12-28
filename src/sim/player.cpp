@@ -136,7 +136,22 @@ void Battle::backToCover(int i) {
 
 // Back to their battalions: to where the rest of it is, or if all of it was away, to where its task wants it.
 void Battle::release(const std::vector<int>& who) {
-    for (int i : who) companies[size_t(i)].route.clear(), companies[size_t(i)].held = false, companies[size_t(i)].told.at = -1, companies[size_t(i)].told.path.clear();
+    for (int i : who) {
+        Company& c = companies[size_t(i)];
+        c.route.clear();
+        c.told = {};
+        // Stop the direct leg before assigning a return march, even if there
+        // are no peers or current task. Never stop a compulsory retreat.
+        if (c.held && effective(c)) {
+            c.moving = false;
+            c.path.clear();
+            if (c.call.word == Word::FireAt) c.call = {};
+            if (c.word == Word::FireAt) c.word = Word::None;
+            order(i, Order::Hold, c.x / 10, c.y / 10, 0);
+        }
+        c.held = false;
+        if (size_t(i) < work_.quick.size()) sync(size_t(i));
+    }
     for (int i : who) {
         Company& c = companies[size_t(i)];
         if (c.battalion < 0 || !effective(c)) continue;
@@ -150,7 +165,7 @@ void Battle::release(const std::vector<int>& who) {
             x += o.x / 10, y += o.y / 10, ++n;
         }
         if (n) x /= n, y /= n;
-        else if (b.task >= 0) {
+        else if (size_t(b.task) < b.plan.size()) {
             const Task& t = b.plan[size_t(b.task)];
             const bool back = t.mission == Mission::Attack && b.phase != kAttacking && b.phase != kHolding;
             x = back ? t.fromX : t.x, y = back ? t.fromY : t.y;

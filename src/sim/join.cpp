@@ -27,6 +27,13 @@ bool Battle::move(Ground to, int32_t dx, int32_t dy) {
         if (c.knownTick >= 0) c.knownX += X, c.knownY += Y;
         if (c.aimed) c.aimX += dx, c.aimY += dy;
         way(c.path), way(c.told.path);
+        // Waypoints are local metres. Never skip a clipped leg and send the
+        // company straight to a later one on the other side of an obstacle.
+        for (auto& q : c.route) q.x += dx, q.y += dy;
+        const auto outside = std::find_if(c.route.begin(), c.route.end(), [&](const auto& q) {
+            return q.x < 0 || q.y < 0 || q.x >= w / 10 || q.y >= h / 10;
+        });
+        c.route.erase(outside, c.route.end());
         c.told.x += dx, c.told.y += dy, c.resume.x += dx, c.resume.y += dy;
         if (!c.gone()) c.x = std::clamp(c.x, 0, w - 1), c.y = std::clamp(c.y, 0, h - 1);
     }
