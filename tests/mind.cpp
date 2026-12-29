@@ -1,7 +1,17 @@
-#include <mind/mind.hpp>
+#include <mind/server.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <set>
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <atomic>
+#include <cstdlib>
+#include <mutex>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
+#define SOCKETS 1
+#endif
 
 using namespace mind;
 namespace {
@@ -50,6 +60,54 @@ struct Game {
     Director d;
     Game(std::shared_ptr<Model> m, Settings s, int stalls = 3) : shop(w, stalls), d(std::move(m), std::move(s)) { d.add(shop), d.add(forts), d.add(council), d.enlist({1, "Coast", "the council of Coast", "patient"}), d.enlist({2, "Hills"}); }
 };
+#ifdef SOCKETS
+// Stands in for the server of the model: the last option of every question gets nearly all the weight. Closes every third connection after its answer.
+struct Fake {
+    std::string path = "/tmp/mind-test-" + std::to_string(getpid()) + ".sock";
+    int fd = -1;
+    std::atomic<int> served = 0;
+    std::atomic<bool> ends = false;
+    std::vector<std::thread> all;
+    std::mutex m;
+    std::set<int> talks;                            // connections that are open: the other side keeps them so
+    Fake() {
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX, std::snprintf(a.sun_path, sizeof a.sun_path, "%s", path.c_str());
+        unlink(path.c_str()), fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) || listen(fd, 8)) std::abort();
+        all.emplace_back([this] { for (int c; (c = accept(fd, nullptr, nullptr)) >= 0 && !ends;) all.emplace_back([this, c] { talk(c); }); });
+    }
+    ~Fake() { ends = true, shutdown(fd, SHUT_RDWR), all[0].join(); { const std::lock_guard<std::mutex> l(m); for (int c : talks) shutdown(c, SHUT_RDWR); } for (std::size_t i = 1; i < all.size(); ++i) all[i].join(); close(fd), unlink(path.c_str()); }
+    void end(int c) { const std::lock_guard<std::mutex> l(m); talks.erase(c), shutdown(c, SHUT_RDWR), close(c); }
+    void talk(int c) {
+        { const std::lock_guard<std::mutex> l(m); talks.insert(c); }
+        std::string in;
+        for (char b[4096];;) {
+            std::size_t h;
+            while ((h = in.find("\r\n\r\n")) == std::string::npos) { const auto n = read(c, b, sizeof b); if (n <= 0) return end(c); in.append(b, std::size_t(n)); }
+            const std::size_t n = std::strtoul(in.c_str() + in.find("Content-Length:") + 15, nullptr, 10);
+            while (in.size() < h + 4 + n) { const auto k = read(c, b, sizeof b); if (k <= 0) return end(c); in.append(b, std::size_t(k)); }
+            const std::string ask = in.substr(h + 4, n);
+            in.erase(0, h + 4 + n);
+            std::string o = "{\"model\": \"fake {\\\"\", \"answers\": {";
+            for (int q = 0; ask.find("\"q" + std::to_string(q) + "\":") != std::string::npos; ++q) {
+                const std::size_t from = ask.find("\"q" + std::to_string(q) + "\":"), to = ask.find("}}", from);
+                int k = 0;
+                while (ask.substr(from, to - from).find("\"o" + std::to_string(k) + "\":") != std::string::npos) ++k;
+                o += std::string(q ? "," : "") + "\"q" + std::to_string(q) + "\":{\"type\":\"choice\",\"legend\":[1,{\"a\":[]}],\"probabilities\":{";
+                for (int i = k; i-- > 0;) o += "\"o" + std::to_string(i) + "\": " + (i == k - 1 ? "9.5e-1" : "0.01") + (i ? ", " : "}}");
+            }
+            o += "}, \"usage\": {}}";
+            const bool last = ++served % 3 == 0;
+            char size[32];
+            std::snprintf(size, sizeof size, "%zx", o.size() - 10);
+            const std::string head = "HTTP/1.1 200 OK\r\n" + std::string(last ? "Connection: close\r\n" : "");
+            const std::string all_ = served % 2 ? head + "Content-Length: " + std::to_string(o.size()) + "\r\n\r\n" + o : head + "Transfer-Encoding: chunked\r\n\r\na\r\n" + o.substr(0, 10) + "\r\n" + size + "\r\n" + o.substr(10) + "\r\n0\r\n\r\n";
+            if (write(c, all_.data(), all_.size()) < 0 || last) return end(c);
+        }
+    }
+};
+#endif
 }  // namespace
 
 int main() {
@@ -113,6 +171,31 @@ int main() {
         for (Tick t = 3; t < 20; ++t) g.d.tick(t);
         check(g.w.forts[2][1] == n && g.d.actors().size() == 1, "whoever is dismissed orders nothing");
     }
+    {   // What is sent and what comes back, damaged too.
+        Request r{"the \"council\"", {{"gold", "5\n6"}, {"gold", "7"}}, {{"What?", {{"near", "a hill"}}, {{"wait", ""}, {"go", "now"}}, {1, 0}}}};
+        check(body(r) == "{\"state\":{\"you are\":\"the \\\"council\\\"\",\"gold\":\"5\\n6\",\"gold 2\":\"7\"},\"questions\":{\"q0\":{\"type\":\"choice\",\"instructions\":\"near: a hill\\nWhat?\",\"criteria\":{\"o0\":\"wait\",\"o1\":\"go. now\"}}}}", "a request as JSON");
+        Reply a;
+        const std::string good = "{\"answers\":{\"q0\":{\"probabilities\":{\"o1\":0.75,\"o0\":0.25}}}}";
+        check(read(good, r, a) && a.odds[0] == std::vector<float>{0.25f, 0.75f}, "an answer is read whatever its order");
+        int taken = 0;
+        for (std::size_t n = 0; n < good.size(); ++n) { Reply b; taken += read(good.substr(0, n), r, b) || !b.odds.empty(); }
+        check(!taken, "no part of an answer passes for one");
+        check(!read("{\"error\":{\"code\":503,\"message\":\"loading\"}}", r, a) && a.fault == "loading", "an error is told");
+    }
+#ifdef SOCKETS
+    {   // Over a socket, by several connections, and on without it.
+        auto fake = std::make_unique<Fake>();
+        Service s;
+        s.address = fake->path, s.patience = 3000;
+        Game g(serve(s), {});
+        for (Tick t = 0; t < 30; ++t) g.d.tick(t);
+        const auto& j = g.d.journal();
+        check(g.w.forts[1][2] > 0 && !g.w.forts[1][1] && std::all_of(j.begin(), j.end(), [](auto& e) { return e.fault.empty(); }), "the model's word holds, not the priors'");
+        fake.reset();
+        for (Tick t = 30; t < 50; ++t) g.d.tick(t);
+        check(g.w.forts[1][1] > 0 && !g.d.journal().back().fault.empty(), "when it is gone the priors decide");
+    }
+#endif
     std::printf(failed ? "%d failed\n" : "ok\n", failed);
     return failed != 0;
 }
