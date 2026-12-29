@@ -1,5 +1,5 @@
 // The decision model behind a server: llama-server of SenseNova-Decision, or anything that answers POST /v1/systemone as it does. tools/model/build makes one.
-// Its lanes answer several questions in one pass, so the requests of all actors go out at once, each on a connection of its own.
+// The requests of all actors go out at once, each on a connection of its own.
 #pragma once
 #include "mind.hpp"
 

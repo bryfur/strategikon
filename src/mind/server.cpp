@@ -90,7 +90,6 @@ struct Json {
 }  // namespace
 
 std::string body(const Request& r) {
-    // The situation comes first and word for word the same in all its questions: whoever answers may read it once.
     std::string o = "{\"state\":{";
     if (!r.who.empty()) o += "\"you are\":", quote(o, r.who), o += r.state.empty() ? "" : ",";
     std::map<std::string, int> used;                // two facts of one name would be one

@@ -52,7 +52,7 @@ struct Outcome {
     std::string intent = {};                             // a standing aim that every other mode is told of, until this mode states another
     Tick rest = 0;                                  // leave the matter alone for so long
 };
-enum class Pace : uint8_t { Lasting, Slow, Quick };  // how often a fact changes. Lasting ones come first in a briefing, so that a model can keep what it has read
+enum class Pace : uint8_t { Lasting, Slow, Quick };  // how often a fact changes. Lasting ones come first in a briefing: a model that reads one way only can keep them
 struct Briefing {
     std::vector<Fact> facts[3];
     void tell(Pace p, std::string name, std::string text) { facts[std::size_t(p)].push_back({std::move(name), std::move(text)}); }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How many decisions a second: lanes.py SERVER MODEL [LANES ...]     one line for each number of lanes, without and with one reading of the shared situation
+"""How many decisions a second: lanes.py SERVER MODEL [LANES ...]     one line for each number of lanes
 
 Two actors ask 16 questions each about their own situation, at the same time, as a game does on its tick."""
 import http.client, json, os, random, socket, subprocess, sys, threading, time
@@ -25,34 +25,33 @@ def request(actor, turn, questions=16):
     return {"state": state, "questions": q}
 
 first = None
-print("lanes shared   questions/s   ms for 32   MiB   largest change of a probability, other choices")
-for share in "01":
-    for n in lanes:
-        p = subprocess.Popen([server, "-m", model, "--host", SOCK, "--parallel", str(n), "-c", str(2560 * max(n, 4)), "--kv-unified", "-b", "8192", "-ub", "4096", "-ngl", "99"], env=dict(os.environ, DECISION_SHARE=share), stdout=subprocess.DEVNULL, stderr=open(f"/tmp/lanes-{share}-{n}.log", "w"))
-        try:
-            until = time.time() + 40
-            while True:
-                try:
-                    if call("/health")[0] == 200: break
-                except OSError: pass
-                if p.poll() is not None or time.time() > until: raise RuntimeError("it does not start: " + p.stderr.name if p.stderr else "it does not start")
-                time.sleep(0.1)
-            got, best = {}, 1e9
-            def ask(actor, turn): got[actor, turn] = call("/v1/systemone", request(actor, turn))
-            for turn in range(-1, 2):               # the first is for warming up
-                t = time.time()
-                both = [threading.Thread(target=ask, args=(a, turn)) for a in (1, 2)]
-                [x.start() for x in both]; [x.join() for x in both]
-                if turn >= 0: best = min(best, time.time() - t)
-            bad = [r for s, r in got.values() if s != 200]
-            if bad: print(f"{n:5} {share:>6}   {str(bad[0])[:140]}"); continue
-            odds = {(k, q, o): v for k, (s, r) in got.items() for q, a in r["answers"].items() for o, v in a["probabilities"].items()}
-            pick = {(k, q): a["choice"] for k, (s, r) in got.items() for q, a in r["answers"].items()}
-            first = first or (odds, pick)
-            rss = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
-            mib = next((l.split(",")[1].strip() for l in rss.splitlines() if l.startswith(str(p.pid))), "?")
-            print(f"{n:5} {'yes' if share == '1' else 'no':>6} {32 / best:13.0f} {best * 1000:11.0f} {mib:>5}   {max(abs(v - first[0][k]) for k, v in odds.items()):.4f}, {sum(v != first[1][k] for k, v in pick.items())} of {len(pick)}", flush=True)
-        except Exception as e: print(f"{n:5} {share:>6}   {e}", flush=True)
-        finally:
-            p.terminate(); p.wait()
-            if os.path.exists(SOCK): os.unlink(SOCK)
+print("lanes   questions/s   ms for 32   MiB   largest change of a probability, other choices")
+for n in lanes:
+    p = subprocess.Popen([server, "-m", model, "--host", SOCK, "--parallel", str(n), "-c", str(2560 * max(n, 4)), "--kv-unified", "-b", "8192", "-ub", "4096", "-ngl", "99", *os.environ.get("MORE", "").split()], stdout=subprocess.DEVNULL, stderr=open(f"/tmp/lanes-{n}.log", "w"))
+    try:
+        until = time.time() + 40
+        while True:
+            try:
+                if call("/health")[0] == 200: break
+            except OSError: pass
+            if p.poll() is not None or time.time() > until: raise RuntimeError("it does not start: " + p.stderr.name if p.stderr else "it does not start")
+            time.sleep(0.1)
+        got, best = {}, 1e9
+        def ask(actor, turn): got[actor, turn] = call("/v1/systemone", request(actor, turn))
+        for turn in range(-1, 2):               # the first is for warming up
+            t = time.time()
+            both = [threading.Thread(target=ask, args=(a, turn)) for a in (1, 2)]
+            [x.start() for x in both]; [x.join() for x in both]
+            if turn >= 0: best = min(best, time.time() - t)
+        bad = [r for s, r in got.values() if s != 200]
+        if bad: print(f"{n:5}   {str(bad[0])[:140]}"); continue
+        odds = {(k, q, o): v for k, (s, r) in got.items() for q, a in r["answers"].items() for o, v in a["probabilities"].items()}
+        pick = {(k, q): a["choice"] for k, (s, r) in got.items() for q, a in r["answers"].items()}
+        first = first or (odds, pick)
+        rss = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
+        mib = next((l.split(",")[1].strip() for l in rss.splitlines() if l.startswith(str(p.pid))), "?")
+        print(f"{n:5} {32 / best:13.0f} {best * 1000:11.0f} {mib:>5}   {max(abs(v - first[0][k]) for k, v in odds.items()):.4f}, {sum(v != first[1][k] for k, v in pick.items())} of {len(pick)}", flush=True)
+    except Exception as e: print(f"{n:5}   {e}", flush=True)
+    finally:
+        p.terminate(); p.wait()
+        if os.path.exists(SOCK): os.unlink(SOCK)
