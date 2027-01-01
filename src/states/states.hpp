@@ -132,7 +132,7 @@ struct Data {
         int power = -1, from = 0;                               // the first day of its quarter
         std::string id, topic, text;
         Facts needs;
-        struct Answer { std::string word, price; std::vector<Effect> effects; bool books = false; Facts when; std::string told, missing, news = {}; };       // books: it does nothing but turn dials, and is offered only while an economy is kept for this state. when: a letter's, offered only while this holds, and what the letter says instead while it does not; told: in the diary
+        struct Answer { std::string word, price; std::vector<Effect> effects; bool books = false; Facts when; std::string told, missing, news = {}, did = {}; };       // books: it does nothing but turn dials, and is offered only while an economy is kept for this state. when: a letter's, offered only while this holds, and what the letter says instead while it does not; told: in the diary; news: what the world hears when a state that nobody leads gives it; did: the same in a sentence for a page that shows what stays in the offices, never told by itself
         std::vector<Answer> answers;
         int star = -1;                                          // what history chose, and what silence means. Never shown. -1: the text names none, and silence changes nothing
         // A letter: it has no quarter, and comes when what it needs is so (letters.txt, docs/questions.md, section 6). `star` is what silence means, whether history chose it or not.
