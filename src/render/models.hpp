@@ -94,8 +94,9 @@ private:
     bool readShapes(std::vector<std::vector<uint8_t>>& raw) const;
     std::vector<std::vector<uint8_t>> raw_;             // from load() to init(), or from a loader to arrive(): vertices, indices, poses
     bool shaped_ = false, wanted_ = false;              // the shapes are on the graphics card; were missed in this frame
+    bool been_ = false;                                 // there was a picture with textures in it
     int frames_ = 0;
-    static constexpr int kFirst = 30;                   // frames before anything is fetched that is not in the picture
+    static constexpr int kFirst = 30, kLater = 900;     // frames before anything is fetched that is not in the picture; before the shapes are, if nobody has missed them
     std::vector<Pack::Level> shown_;                    // levels as the graphics card has them: page kNoPage until it is there
     static constexpr uint32_t kNoPage = ~0u, kSmall = 0x80000000;       // the page is not here: no picture; or its small one, by its number in the file
     uint32_t none(uint32_t page) const { return small_ ? kSmall | page : kNoPage; }

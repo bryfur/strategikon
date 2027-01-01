@@ -162,7 +162,10 @@ uint32_t Models::level(const Pack::Model& m, uint32_t l, float pixels, int32_t& 
 void Models::fetch(bool first) {
     const bool far = pack_.far();
     if (far && first) {
-        map::later = map::soon = true;                                  // at once, while the line has nothing to do but wait for the war to be set up: all houses, trees and men hang on it. Then before the globe's fine pictures, the weather and any texture
+        // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or when a quarter of a minute has been played.
+        // Then before the globe's fine pictures, the weather and any texture.
+        { std::unique_lock l(mutex_); wake_.wait(l, [&] { return stop_ || wanted_ || frames_ > kLater; }); if (stop_) return; }
+        map::later = map::soon = true;
         std::vector<std::vector<uint8_t>> raw;
         if (!readShapes(raw)) fprintf(stderr, "the shapes of the models are damaged: none are drawn\n");
         std::lock_guard l(mutex_);
@@ -222,8 +225,9 @@ void Models::arrive() {
         gpu_->write(vertices_, (farV_ + place * slotV_) * sizeof(Pack::Vertex), n.v.data(), n.v.size()), gpu_->write(indices_, (farI_ + place * slotI_) * 2, n.i.data(), n.i.size());
         budget -= std::min<uint64_t>(budget, n.v.size() + n.i.size());
     }
-    // A file is read ahead while there is room; from a server only pages of textures, one after the other.
-    pieces_.picture(float(passed), pack_.far() ? 0 : 4), textures_.picture(float(passed), pack_.far() ? frames_ > kFirst : 4);
+    // A file is read ahead while there is room; from a server only pages of textures, one after the other, and not before somebody has been down where they are seen: it is a hundred megabytes.
+    been_ |= textures_.wanted > 0;
+    pieces_.picture(float(passed), pack_.far() ? 0 : 4), textures_.picture(float(passed), pack_.far() ? been_ && frames_ > kFirst : 4);
     missing_ = (wanted_ && !shaped_) + pieces_.missing + textures_.missing, ++frames_;
     stats.pieces = pieces_.wanted, stats.pages = textures_.wanted, stats.starved = pieces_.starved + textures_.starved;
     wake_.notify_all();
