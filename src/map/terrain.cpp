@@ -7,6 +7,7 @@
 #include <cmath>
 #include <fstream>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 namespace map {
@@ -129,10 +130,19 @@ void World::openTunnels(const std::string& path) {
     }
     if (tunnels_.empty()) return;
     // The lines for drawing: each piece of railway beside a tunnel is marked, and what lies above ground of it goes in again.
+    // Most railways are nowhere near one: the squares of 4 km with a tunnel in them or beside them say which, or this takes three seconds of every start.
+    std::unordered_set<uint64_t> close;
+    const auto wide = [](double x, double y) { return uint64_t(uint32_t(int(std::floor(x / 4096)))) << 32 | uint32_t(int(std::floor(y / 4096))); };
+    for (auto& [at, _] : tunnels_) for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) close.insert(wide((int32_t(at >> 32) + 0.5) * 256 + i * 1024, (int32_t(uint32_t(at)) + 0.5) * 256 + j * 1024));
+    const auto far = [&](double x0, double y0, double x1, double y1) {
+        for (double y = std::floor(std::min(y0, y1) / 4096) * 4096; y <= std::max(y0, y1); y += 4096) for (double x = std::floor(std::min(x0, x1) / 4096) * 4096; x <= std::max(x0, x1); x += 4096) if (close.count(wide(x + 2048, y + 2048))) return false;
+        return true;
+    };
     for (auto& d : detail_) for (auto& square : d.squares) for (size_t i = 0, n = square.size(); i < n; ++i) {
         const Segment s = square[i];
         if (s.kind != Rail) continue;
         const double x = s.x0 / 10.0, y = s.y0 / 10.0, dx = (double(s.x1) - s.x0) / 10, dy = (double(s.y1) - s.y0) / 10;
+        if (far(x, y, x + dx, y + dy)) continue;
         const int k = std::max(1, int(std::hypot(dx, dy) / 25));
         int from = -1, under = 0;
         std::vector<std::pair<int, int>> seen;
