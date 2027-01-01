@@ -577,8 +577,8 @@ public:
     uint32_t dice(int matter) const;                            // of a question, and of the long aim of a power: the same whatever the points are
     uint32_t aimDice(int power) const { return roll(power, 951); }
     void resolve(int matter, int answer);                       // it has decided; -1: left as it is
-    struct Word { int8_t who = -1; int16_t question = -1, points = 0; int32_t until = -1; };
-    std::vector<Word> words;                                    // of somebody outside on how it takes a crisis: in the place of the dice
+    struct Voice { int8_t who = -1; int16_t question = -1, points = 0; int32_t until = -1; };
+    std::vector<Voice> voices;                                  // of somebody outside on how it takes a crisis: in the place of the dice
     void advise(int power, int question, int points, int days);
     struct Firmness { int sum = 0, dice = 0; };                 // as it stands today without either, and the throw that holds where nobody has given his word
     Firmness firmness(int power, int question) const;

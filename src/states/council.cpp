@@ -93,8 +93,8 @@ void States::councils() {
 
 // A word about one government in one crisis, in the place of the throw for it: what it thinks of this demand, beside what can be reckoned. Tenths of points, as long as it holds.
 void States::advise(int p, int question, int points, int days) {
-    std::erase_if(words, [&](auto& w) { return w.until <= last_.day || (w.who == p && w.question == question); });
-    words.push_back({int8_t(p), int16_t(question), int16_t(std::clamp(points, -200, 200)), last_.day + days});
+    std::erase_if(voices, [&](auto& w) { return w.until <= last_.day || (w.who == p && w.question == question); });
+    voices.push_back({int8_t(p), int16_t(question), int16_t(std::clamp(points, -200, 200)), last_.day + days});
 }
 States::Firmness States::firmness(int p, int q) const {
     const Crisis& c = crises_[size_t(q)];
@@ -102,7 +102,7 @@ States::Firmness States::firmness(int p, int q) const {
     return {sum(p, q).firm() - takes(p, q, thrown_), thrown_};
 }
 int States::takes(int p, int question, int dice) const {
-    for (auto& w : words) if (w.who == p && w.question == question && w.until > last_.day) return w.points;
+    for (auto& w : voices) if (w.who == p && w.question == question && w.until > last_.day) return w.points;
     return dice;
 }
 }  // namespace states
