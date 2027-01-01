@@ -58,9 +58,7 @@ void States::resolve(int matter, int answer) {
     settled_[size_t(matter)] = answer < 0 ? kLeft : uint8_t(answer + 1);
     if (answer < 0 || answer == m.star) return;
     const auto& a = m.answers[size_t(answer)];
-    // What others see of it is news; what it orders in its own works and barracks is not.
-    const bool seen_ = std::any_of(a.effects.begin(), a.effects.end(), [](auto& e) { return e.kind == Effect::Word || e.kind == Effect::Press || e.kind == Effect::Alarm || e.kind == Effect::Call || e.kind == Effect::Renounce || e.kind == Effect::Done; });
-    if (seen_) act(What::Told, m.power, -1, -1, -1, The(m.power) + " has decided. " + m.topic + ": " + a.word);
+    if (!a.news.empty()) act(What::Told, m.power, -1, -1, -1, a.news);
     for (auto& e : a.effects) effect(e, m.power);
 }
 // The answers open to it, each with its points; -1 is to leave it as it is, where history's answer is not among them.
