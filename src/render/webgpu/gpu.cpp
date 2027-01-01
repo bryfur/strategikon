@@ -419,6 +419,8 @@ void Gpu::write(const Image& m, const Part& p, const void* data, uint64_t bytes)
     i_->queue.WriteTexture(&to, data, bytes, &from, &size);
 }
 
+void Gpu::remember(const std::string&) {}              // a browser does that itself
+void Gpu::keep() {}
 Pipeline Gpu::pipeline(const PipelineInfo& p) {
     Impl& i = *i_;
     wgpu::ShaderModule m[2];

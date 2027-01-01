@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -179,6 +180,8 @@ private:
     // The ground's shader for one chart, cut to what can show at a distance. ground, over: everything; pixels wider than 2.8 metres; wider than 20.
     struct Ground { Pipeline near, nearDug, dug, ground[3], over[3]; } grounds_[2];       // Europe, Asia
     void grounds(int chart);
+    void makeGround(Ground& c, PipelineInfo p, bool rice);
+    std::future<void> farGround_;                        // Asia's: compiled by the driver behind the title, which takes seconds the first time. Without this the picture stood still on the first way there
     Format colour_{}, depth_{};
     int samples_ = 1;
     Pipeline thing_, sky_, rain_, groundShadow_, thingShadow_;

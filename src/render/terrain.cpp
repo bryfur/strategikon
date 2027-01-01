@@ -139,17 +139,25 @@ void Terrain::init(Gpu& gpu, World& world, Format colour, Format depth, int samp
 // The ground's shader for one chart, cut to what can show at a distance: terrain_land.glsl.
 void Terrain::grounds(int chart) {
     Ground& c = grounds_[chart ? 1 : 0];
-    if (c.near) return;
-    const bool rice = chart != 0;
-    PipelineInfo p{.vert = terrain_vert, .frag = rice ? Shader(asia_close_frag) : Shader(terrain_close_frag), .buffers = 2, .textures = {land(), globe.near()}, .colour = colour_, .depth = depth_, .samples = samples_};
-    c.near = gpu_->pipeline(p);
-    p.vert = terrain_dug_vert, p.buffers = 3, c.nearDug = gpu_->pipeline(p);
-    p.frag = rice ? Shader(asia_frag) : Shader(terrain_frag), c.dug = gpu_->pipeline(p);
-    p.vert = terrain_vert, p.buffers = 2, c.ground[0] = gpu_->pipeline(p);
-    p.blend = true, c.over[0] = c.over[1] = gpu_->pipeline(p);      // where the chart ends, and from high up: the globe is under it
-    p.frag = rice ? Shader(asia_far_frag) : Shader(terrain_far_frag), c.over[2] = gpu_->pipeline(p);
-    p.blend = false, c.ground[2] = gpu_->pipeline(p);
-    p.frag = rice ? Shader(asia_mid_frag) : Shader(terrain_mid_frag), c.ground[1] = gpu_->pipeline(p);
+    if (chart && farGround_.valid()) farGround_.get();
+    if (!c.near) makeGround(c, {.buffers = 2, .textures = {land(), globe.near()}, .colour = colour_, .depth = depth_, .samples = samples_}, chart != 0);
+}
+void Terrain::makeGround(Ground& c, PipelineInfo p, bool rice) {
+    // Each is heavy work for the driver, and where it can do several at once they take a third of the time.
+    std::vector<std::future<void>> all;
+    auto make = [&](Pipeline& to, PipelineInfo q) { if (gpu_->aside) all.push_back(std::async(std::launch::async, [this, &to, q] { to = gpu_->pipeline(q); })); else to = gpu_->pipeline(q); };
+    Pipeline near;
+    p.vert = terrain_vert, p.frag = rice ? Shader(asia_close_frag) : Shader(terrain_close_frag);
+    make(near, p);
+    p.vert = terrain_dug_vert, p.buffers = 3, make(c.nearDug, p);
+    p.frag = rice ? Shader(asia_frag) : Shader(terrain_frag), make(c.dug, p);
+    p.vert = terrain_vert, p.buffers = 2, make(c.ground[0], p);
+    p.blend = true, make(c.over[0], p);                         // where the chart ends, and from high up: the globe is under it
+    p.frag = rice ? Shader(asia_far_frag) : Shader(terrain_far_frag), make(c.over[2], p);
+    p.blend = false, make(c.ground[2], p);
+    p.frag = rice ? Shader(asia_mid_frag) : Shader(terrain_mid_frag), make(c.ground[1], p);
+    for (auto& f : all) f.get();
+    c.over[1] = c.over[0], c.near = near;                       // the last: whoever sees it takes the others for made
 }
 void Terrain::sheet(World& world) {
     const int chart = world.chart;
@@ -168,6 +176,8 @@ void Terrain::join(std::shared_ptr<World> world) {
     const int c = world->chart;
     { std::lock_guard l(mutex_); worlds_[c] = std::move(world); }
     if (chart_ == c) world_ = worlds_[c].get(), bridges_.on(worlds_[c]);
+    if (c && gpu_->aside && !farGround_.valid() && !grounds_[1].near)
+        farGround_ = std::async(std::launch::async, [this, p = PipelineInfo{.buffers = 2, .textures = {land(), globe.near()}, .colour = colour_, .depth = depth_, .samples = samples_}] { makeGround(grounds_[1], p, true); });
     if (sheets_[c].set) sheets_[c].seen = ~0u, tables();
 }
 void Terrain::plant(int chart, std::shared_ptr<const render::Planting> p) {
@@ -216,6 +226,7 @@ void Terrain::shutdown() {
     wake_.notify_all();
     for (auto& t : workers_) t.join();
     workers_.clear();
+    if (farGround_.valid()) farGround_.get();
     bridges_.shutdown(), globe.shutdown();
     for (auto* i : {&heights_, &covers_, &lines_, &marks_, &skies_, &noise_, &shadow_, &digs_, &soils_}) gpu_->destroy(*i);
     for (auto& s : sheets_) if (s.set) gpu_->destroy(s.set), gpu_->destroy(s.owners), gpu_->destroy(s.lands), gpu_->destroy(s.countries), s = {};
