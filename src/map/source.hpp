@@ -1,5 +1,6 @@
 // A file too large to be read whole, read by pieces: mapped into memory where a system can do that, fetched as wanted where it cannot.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -17,6 +18,9 @@ public:
     // both do. Waits if they have to be fetched. Null if they lie outside the file or cannot be had.
     virtual const uint8_t* read(uint64_t at, size_t n, std::vector<uint8_t>& room) const = 0;
     uint64_t size_ = 0;                         // set by openSource()
+    // Over a line to a server, and only there:
+    inline static std::atomic<bool> held{false};                // the program has not shown its first picture yet. Until it has, nothing that is read `later` goes over the line, or for a minute at most
+    inline static std::atomic<void (*)()> last{nullptr};        // called once, in the thread that wanted it, when a piece of a file cannot be had and the program gives up
 };
 inline thread_local bool later = false;     // set by a thread that reads what nobody waits for: on a line to a server it lets everybody else go first
 inline thread_local bool soon = false;      // with `later`: nobody waits, but the picture lacks it: before all else that nobody waits for, and not held up for long by the rest
