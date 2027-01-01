@@ -39,6 +39,13 @@ add_library(strategikon_command STATIC EXCLUDE_FROM_ALL)
 strategikon_module(strategikon_command command)
 add_library(Strategikon::Command ALIAS strategikon_command)
 
+# Leads any side by a decision model: src/mind/mind.hpp.
+find_package(Threads REQUIRED)
+add_library(strategikon_mind STATIC EXCLUDE_FROM_ALL)
+strategikon_module(strategikon_mind mind)
+target_link_libraries(strategikon_mind PUBLIC Threads::Threads)
+add_library(Strategikon::Mind ALIAS strategikon_mind)
+
 # A host can compile its own adapters with strategikon_module instead.
 set(industrial_modules Arsenal Map Nation Navy Peace Physics Research Scenario Sim States Units)
 foreach(name IN LISTS industrial_modules)
@@ -81,6 +88,9 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
   add_executable(command_tests tests/command.cpp)
   target_link_libraries(command_tests PRIVATE Strategikon::Command)
   add_test(NAME command COMMAND command_tests)
+  add_executable(mind_tests tests/mind.cpp)
+  target_link_libraries(mind_tests PRIVATE Strategikon::Mind)
+  add_test(NAME mind COMMAND mind_tests)
 
   # Verify each standalone module without any game adapters.
   option(STRATEGIKON_CHECK_MODULES "Compile industrial modules (requires zstd headers)" ON)

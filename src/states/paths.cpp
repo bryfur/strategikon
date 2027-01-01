@@ -260,23 +260,25 @@ void States::paths() {
 }
 // What a government led by the computer sets its mind on: softly, by the points of its paths today and one throw for the whole of this world. So it stays with what it has chosen as long as the world
 // stays the same, and may turn when something has happened that speaks for another.
-void States::chooses(int p) {
-    if (const int c = course_[p]; c >= 0) { if (walks_[size_t(c)].state == Walk::Failed || walks_[size_t(c)].state == Walk::Left) course_[p] = -1; else strideOn(p, c); return; }
+std::vector<std::pair<int, int>> States::courses(int p) const {
     std::vector<std::pair<int, int>> table;                     // history's first: the throw that chooses it is the same in every world in which nothing speaks against it
-    int top = -10000;
     for (int pass = 0; pass < 2; ++pass) for (size_t k = 0; k < data->paths.size(); ++k) {
         const auto& q = data->paths[k];
         if (q.power != p || !q.here || q.history != (pass == 0)) continue;
         if (!q.history && (walks_[k].state != Walk::Open || next(int(k)) < 0 || !barred(int(k)).empty())) continue;
         int n = q.weight;
         for (auto& [f, more] : q.more) if (holds(f, last_)) n += more;
-        table.push_back({int(k), n}), top = std::max(top, n);
+        table.push_back({q.history ? -1 : int(k), n * 10});
     }
-    if (table.size() < 2) return;
-    int64_t all = 0;
-    for (auto& [k, n] : table) all += less(top - n);
-    int64_t at = int64_t(roll(p, 951)) * all >> 32;
-    for (auto& [k, n] : table) if ((at -= less(top - n)) < 0) { if (!data->paths[size_t(k)].history) course_[p] = int8_t(k); return; }
+    if (table.size() < 2) table.clear();
+    return table;
+}
+bool States::keeps(int p) const { const auto l = courses(p); return std::any_of(l.begin(), l.end(), [&](auto& c) { return c.first >= 0 && data->paths[size_t(c.first)].kept; }); }
+void States::sets(int p, int path) { if (course_[p] < 0 && (path < 0 || data->paths[size_t(path)].power == p)) course_[p] = int8_t(path); }
+void States::chooses(int p) {
+    if (const int c = course_[p]; c >= 0) { if (walks_[size_t(c)].state == Walk::Failed || walks_[size_t(c)].state == Walk::Left) course_[p] = -1; else strideOn(p, c); return; }
+    if (guided.has(p) && !keeps(p)) return;
+    if (const auto table = courses(p); !table.empty()) course_[p] = int8_t(thrown(table, aimDice(p)));
 }
 void States::strideOn(int p, int path) {
     Walk& w = walks_[size_t(path)];

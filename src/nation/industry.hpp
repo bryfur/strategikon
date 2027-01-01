@@ -3,7 +3,8 @@
 // for. Stored state is integers. What the numbers mean and where they come from: docs/economy.md, data/nation/*.tsv.
 //
 // Units: materials and ammunition in kilograms, equipment in thousandths of a piece, money in thousands of
-// currency units, men in heads, shares in thousandths.
+// currency units, men in heads, shares in thousandths; those of Policy that something is divided by (isShare()) in
+// hundred-thousandths, so that six per cent less of two thousandths is 188 and not half of it.
 //
 // The campaign calls day() once a day with what the fronts need and lost, and gets back what reaches them, which new
 // divisions are ready, and how far the railway troops got. load.cpp fills Data from the files.
@@ -197,6 +198,11 @@ struct Data {
 };
 
 // ---- What the player decides ----------------------------------------------------------------------------------
+// The settings that say how something is divided: steel, floor, invest, shells, fuel, front, rail, air, abroad. Only their proportions count. One thousandth is kFine.
+// Whoever writes them by name (set, rule, answer, lean) writes hundred-thousandths; tables of thousandths are multiplied when they are read.
+constexpr int kFine = 100;
+bool isShare(std::string_view key);
+
 struct Policy {
     int steel[kUses] = {};                      // shares of the steel made
     int floor[kShops] = {};                     // shares of the metal industries' floor to work towards; moving takes months
@@ -223,7 +229,7 @@ struct Policy {
     int64_t disband[16] = {};
     int64_t convert[16] = {};                   // divisions of this type to turn into Type::becomes
     int urgent = 0;                             // programmes that go before all others: bits by Programme
-    int abroad[kAbroad] = {34, 25, 14, 6, 13, 3, 5, 0};         // before the war: shares of what is to be spent abroad, the same in both purses
+    int abroad[kAbroad] = {34 * kFine, 25 * kFine, 14 * kFine, 6 * kFine, 13 * kFine, 3 * kFine, 5 * kFine, 0};         // before the war: shares of what is to be spent abroad, the same in both purses
     int dollars = 90;                           // thousandths of the exports that are sold for free currency, whatever they fetch
     int term = 12;                              // months a recruit serves, before the war
     int64_t courses = 0;                        // men a month who never served and are taught for ten weeks
@@ -535,6 +541,7 @@ private:
     std::vector<int32_t> settled_;
     std::vector<Answer> his_;
     void weigh(int dial);                       // policy anew out of his_
+    void finer();                               // shares of a file from before, which are thousandths
     std::vector<int32_t> known_, begun_;        // by Data::causes and Data::plan: the day, -1
     void plan(int year);
     int formationOf(int planned) const;
