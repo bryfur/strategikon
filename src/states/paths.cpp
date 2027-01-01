@@ -315,6 +315,8 @@ std::string States::said(const Fact& f, int p, bool no) const {
     case Fact::Short: return upper(who(f.a)) + is(f.a) + (no ? "not " : "") + "short of foreign currency";
     case Fact::Season: return "The season is right";
     case Fact::Inside: return no ? "Not while the country is at war with itself" : "While the country is at war with itself";
+    case Fact::Over: return no ? "Not once its war with itself is over" : "Once its war with itself is over";
+    case Fact::Taken: return (no ? "Less than " : "") + std::to_string(f.b) + " % of " + (f.a == p ? std::string("our land") : "the land of " + the(f.a)) + (no ? "" : " or more") + " in enemy hands";
     case Fact::Anew: return no ? "Not under another government" : "Under another government than the old one";
     case Fact::Siege: return std::string(no ? "While no enemy stands before " : "With the enemy before ") + (f.a == p ? std::string("our capital") : "the capital of " + the(f.a));
     case Fact::Exile: return upper(who(f.a)) + (f.a == p ? " have " : " has ") + (no ? "no government" : "a government") + " that fights on from abroad";

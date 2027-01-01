@@ -116,6 +116,8 @@ bool States::holds(const Fact& f, const View& v) const {
     case Fact::Season: { const int m = calendar::dateOf(v.day).month; return m >= f.a && m <= f.b; }
     case Fact::From: return v.day >= f.a;
     case Fact::Inside: for (size_t i = 0; i < data->rifts.size(); ++i) if (!data->rifts[i].over && (data->rifts[i].of == f.a || data->rifted(i) == f.a)) return true; return false;
+    case Fact::Over: return std::any_of(data->rifts.begin(), data->rifts.end(), [&](auto& r) { return r.over && r.of == f.a; });
+    case Fact::Taken: return side().beaten || side().land >= f.b * 10;
     case Fact::Anew: return replaced_[f.a] >= 0 || successor(f.a) || std::any_of(data->done.begin(), data->done.end(), [&](auto& b) { return b.fact == "anew:" + data->powers[size_t(f.a)].id; });
     case Fact::Siege: return side().siege;
     case Fact::Exile: return side().beaten && side().away;
