@@ -151,8 +151,8 @@ public:
     const std::string& modeName(int mode) const { return names_[std::size_t(mode)]; }
     Model& model() const { return *model_; }
     std::function<void(const Entry&)> heard;        // each decision as it is carried out
-    // What it has asked, remembers and waits for. The same modes and actors have to be there when it is loaded. It waits for the answers that are under way and writes them down,
-    // so that whoever reads the file goes on the same way, with another model or with none. wait false: they are put again there.
+    // What it has asked, remembers and waits for. The same modes and actors have to be there when it is loaded. Answers that are there are written down,
+    // so that whoever reads the file goes on the same way, with another model or with none. It waits for those that are under way; wait false: they are put again by whoever reads it.
     std::vector<uint8_t> save(bool wait = true);
     bool load(const std::vector<uint8_t>& bytes);
 

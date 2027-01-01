@@ -165,6 +165,11 @@ int main() {
         check(b.d.load(bytes) && b.d.save().size() == bytes.size(), "a file is read");
         for (; t < 12; ++t) a.d.tick(t), b.d.tick(t), c.d.tick(t);
         check(a.w.gold == c.w.gold && a.w.forts == c.w.forts, "answers that were given are in the file");
+        struct Busy : Priors { int taken = 0; bool ready(uint64_t) const override { return false; } Reply take(uint64_t) override { return ++taken, Reply{}; } };
+        auto busy = std::make_shared<Busy>();
+        Game d(busy, s);
+        d.d.tick(0);
+        check(d.d.save(false).size() && !busy->taken, "a file can be written without waiting for anybody");
         for (; t < 60; ++t) a.d.tick(t), b.d.tick(t);
         check(a.w.gold == b.w.gold && a.w.forts == b.w.forts && a.w.bought == b.w.bought, "and leads to the same game");
     }

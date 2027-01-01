@@ -275,7 +275,7 @@ template <class A> void Director::visit(A& a) {
     });
 }
 std::vector<uint8_t> Director::save(bool wait) {
-    if (wait) for (auto& [id, d] : desks_) for (auto& r : d.rounds) if (!r.told) r.reply = model_->take(r.ticket), r.told = true;
+    for (auto& [id, d] : desks_) for (auto& r : d.rounds) if (!r.told && (wait || model_->ready(r.ticket))) r.reply = model_->take(r.ticket), r.told = true;
     strategikon::archive::Writer w;
     visit(w);
     return w.out;
