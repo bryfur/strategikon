@@ -568,6 +568,7 @@ public:
     Answered answers(int step, const Data::Ask& a) const;       // what he would say, if all of them were asked today
     // council.cpp: what a government that nobody leads answers to the questions of its quarter. None of it is saved here but the answers: whoever runs the war keeps the rest.
     enum class Council : uint8_t { History, Temper } council = Council::History;
+    static inline int custom = 180;                             // tenths of points that history's answer has before the others: with two others, both as good, it is given in three of four worlds. Ours; out/states --custom
     Bits guided;                                                // powers in whose place somebody outside answers
     int temper(int power) const;                                // what it is like in this world, tenths: 10 as firm as one in six, -10 as soft
     std::vector<int> sits(int power) const;                     // matters that lie before its council today

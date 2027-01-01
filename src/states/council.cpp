@@ -8,7 +8,6 @@
 namespace states {
 namespace {
 // All ours.
-constexpr int kHistory = 120;                                   // tenths of points that history's answer has before the others: with two others, both as good, it is given in six of ten worlds
 constexpr int kTemper = 14;                                     // tenths of points for each point of edge, of a government as firm as two worlds of three have none firmer or softer
 constexpr int kSits = 60;                                       // days from the first of the quarter within which its council sits over the question
 constexpr int kWaits = 6;                                       // days for whoever answers in its place
@@ -24,7 +23,7 @@ int edge(const Data::Matter& m, int answer) {
         case Effect::Word: s += e.value; break;
         case Effect::Will: s += e.value * 4; break;
         case Effect::Alarm: s += e.value; break;
-        case Effect::Stake: s += e.value; break;
+        case Effect::Stake: case Effect::Urge: s += e.value; break;
         case Effect::Press: s -= 20; break;
         case Effect::Send: s += e.value * 2; break;
         case Effect::Rest: s -= 8; break;
@@ -50,7 +49,7 @@ std::vector<int> States::sits(int p) const {
 // What speaks for that answer by the rules, tenths of points. -1: to leave it as it is, where history's answer is not among them.
 int States::speaks(int matter, int answer) const {
     const auto& m = data->matters[size_t(matter)];
-    return (answer == m.star ? kHistory : 0) + (answer < 0 ? 0 : temper(m.power) * edge(m, answer) * kTemper / 10);
+    return (answer == m.star ? custom : 0) + (answer < 0 ? 0 : temper(m.power) * edge(m, answer) * kTemper / 10);
 }
 void States::resolve(int matter, int answer) {
     const auto& m = data->matters[size_t(matter)];
