@@ -12,19 +12,29 @@ int best(const std::vector<Option>& o) {
     for (std::size_t i = 1; i < o.size(); ++i) if (o[i].prior > o[std::size_t(k)].prior) k = int(i);
     return k;
 }
+// The orders in which a list is read: as it is, backwards, and then each time begun further on, forwards and backwards by turns.
+int turns(const Decision& d) { return d.apart || d.options.size() < 2 ? 1 : std::clamp(d.orders, 1, 2 * int(d.options.size())); }
+std::size_t seat(std::size_t i, int turn, std::size_t n) { const std::size_t k = turn % 2 ? n - 1 - i : i; return (k + std::size_t(turn / 2) * n / (std::size_t(turn / 2) + 1)) % n; }
+// What came back for one decision, over all orders: the mean of the logarithms, so that one sure answer does not drown the others.
+std::vector<float> mean(const Decision& d, const std::vector<std::vector<float>>& all, std::size_t first) {
+    const std::size_t n = d.options.size();
+    const int k = turns(d);
+    for (int t = 0; t < k; ++t) if (first + std::size_t(t) >= all.size() || all[first + std::size_t(t)].size() != n) return {};
+    if (k == 1) return all[first];
+    std::vector<double> sum(n);
+    for (int t = 0; t < k; ++t) for (std::size_t i = 0; i < n; ++i) sum[seat(i, t, n)] += std::log(std::max(1e-6, double(all[first + std::size_t(t)][i]))) / k;
+    const double top = *std::max_element(sum.begin(), sum.end());
+    double whole = 0;
+    for (auto& x : sum) whole += x = std::exp(x - top);
+    std::vector<float> out;
+    for (double x : sum) out.push_back(float(x / whole));
+    return out;
+}
 uint64_t mix(uint64_t h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); h *= 0xff51afd7ed558ccdull; return h ^ h >> 33; }
 }  // namespace
 
-void Priors::submit(uint64_t ticket, Request r) {
-    Reply a;
-    for (auto& q : r.questions) {
-        std::vector<float> odds(q.priors.size());
-        if (!odds.empty()) odds[std::size_t(std::max_element(q.priors.begin(), q.priors.end()) - q.priors.begin())] = 1;
-        a.odds.push_back(std::move(odds));
-    }
-    ready_[ticket] = std::move(a);
-}
-Reply Priors::take(uint64_t ticket) { Reply r = std::move(ready_[ticket]); ready_.erase(ticket); return r; }
+void Priors::submit(uint64_t, Request) {}
+Reply Priors::take(uint64_t) { return {}; }
 
 int Director::add(Mode& m) { modes_.push_back(&m), names_.push_back(m.name()); return int(modes_.size()) - 1; }
 void Director::enlist(Actor a) {
@@ -63,9 +73,21 @@ void Director::tick(Tick now) {
     for (auto& a : all) if (const auto d = desks_.find(a.id); d != desks_.end()) open(a, d->second);
 }
 
+double Director::chance(const Actor& a, Tick asked, std::size_t place) const { return double(mix(mix(mix(settings.seed, uint64_t(a.id)), uint64_t(asked)), place) >> 11) * 0x1p-53; }
 int Director::choose(const Actor& a, const Open& q, const std::vector<float>& odds, Tick asked, std::size_t place) const {
     const auto& o = q.decision.options;
     if (odds.size() != o.size()) return best(o);
+    if (q.decision.trust >= 0) {                    // beside the rules
+        std::vector<Option> both = o;
+        for (std::size_t i = 0; i < both.size(); ++i) both[i].prior += q.decision.trust * (std::log(std::max(1e-4f, odds[i])) - (q.decision.apart ? std::log(std::max(1e-4f, 1 - odds[i])) : 0));
+        if (settings.variety <= 0) return best(both);
+        const float top = both[std::size_t(best(both))].prior;
+        double all = 0;
+        for (auto& x : both) all += std::exp(double(x.prior - top) / double(settings.variety));
+        double x = chance(a, asked, place) * all;
+        for (std::size_t i = 0; i < both.size(); ++i) if ((x -= std::exp(double(both[i].prior - top) / double(settings.variety))) < 0) return int(i);
+        return best(both);
+    }
     int k = int(std::max_element(odds.begin(), odds.end()) - odds.begin());
     const int pass = q.decision.pass;
     const bool acts = pass >= 0 && std::size_t(pass) < odds.size() && odds.size() > 1 && odds[std::size_t(pass)] <= 0.5f;
@@ -75,7 +97,7 @@ int Director::choose(const Actor& a, const Open& q, const std::vector<float>& od
     double all = 0;
     for (std::size_t i = 0; i < odds.size(); ++i) all += w[i] = acts && int(i) == pass ? 0 : std::pow(std::max(0.0, double(odds[i])), 1.0 / double(settings.variety));
     if (!(all > 0)) return k;
-    double x = double(mix(mix(mix(settings.seed, uint64_t(a.id)), uint64_t(asked)), place) >> 11) * 0x1p-53 * all;
+    double x = chance(a, asked, place) * all;
     for (std::size_t i = 0; i < w.size(); ++i) if ((x -= w[i]) < 0) return int(i);
     return k;
 }
@@ -86,9 +108,14 @@ void Director::settle(const Actor& a, Desk& d, Round r) {
     for (std::size_t i = 0; i < r.open.size(); ++i) {
         Open& q = r.open[i];
         Entry e;
-        if (q.decision.options.size() > 1) { if (at < reply.odds.size()) e.odds = std::move(reply.odds[at]); ++at; }        // the only course needs no model
+        if (q.decision.options.size() > 1) e.odds = mean(q.decision, reply.odds, at), at += std::size_t(turns(q.decision));     // the only course needs no model
         e.serial = ++serial_, e.asked = r.asked, e.held = now_, e.actor = a.id, e.mode = q.key.mode, e.subject = q.key.subject, e.ms = reply.ms, e.fault = reply.fault, e.state = r.state;
-        e.pick = choose(a, q, e.odds, r.asked, i);
+        e.pick = choose(a, q, e.odds, r.asked, i), e.rules = best(q.decision.options);
+        if (!e.odds.empty() && modes_[std::size_t(q.key.mode)]->advise(a.id, q.key.subject, q.decision, e.odds)) {
+            e.advice = true, e.outcome.done = true;
+            tell(std::move(e), std::move(q.decision));
+            continue;
+        }
         const Option taken = q.decision.options[std::size_t(e.pick)];
         Mode& m = *modes_[std::size_t(q.key.mode)];
         if (taken.further && q.depth < kDeep) {
@@ -106,11 +133,14 @@ void Director::settle(const Actor& a, Desk& d, Round r) {
                 if (d.recent.size() > std::size_t(std::max(0, settings.recall))) d.recent.erase(d.recent.begin());
             }
         }
-        e.decision = std::move(q.decision);
-        journal_.push_back(std::move(e));
-        if (heard) heard(journal_.back());
-        if (journal_.size() > settings.journal) journal_.pop_front();
+        tell(std::move(e), std::move(q.decision));
     }
+}
+void Director::tell(Entry e, Decision d) {
+    e.decision = std::move(d);
+    journal_.push_back(std::move(e));
+    if (heard) heard(journal_.back());
+    if (journal_.size() > settings.journal) journal_.pop_front();
 }
 
 // From what never changes to what changes every tick: a model that keeps what it has read has to read only the end again.
@@ -202,9 +232,11 @@ void Director::put(const Actor& a, const Round& r) {
     Request q;
     q.who = a.role.empty() ? a.name : a.role, q.state = r.state;
     for (auto& o : r.open) if (o.decision.options.size() > 1) {
-        Question x{o.decision.ask, o.decision.facts, {}, {}};
-        for (auto& y : o.decision.options) x.options.push_back({y.label, y.detail}), x.priors.push_back(y.prior);
-        q.questions.push_back(std::move(x));
+        for (int turn = 0; turn < turns(o.decision); ++turn) {
+            Question x{o.decision.ask, o.decision.facts, {}, o.decision.apart};
+            for (std::size_t i = 0; i < o.decision.options.size(); ++i) { const Option& y = o.decision.options[seat(i, turn, o.decision.options.size())]; x.options.push_back({y.label, y.detail}); }
+            q.questions.push_back(std::move(x));
+        }
     }
     model_->submit(r.ticket, std::move(q));
 }
@@ -214,7 +246,7 @@ template <class A> void Director::visit(A& a) {
     auto facts = [&](std::vector<Fact>& l) { a.list(l, [&](Fact& f) { a.text(f.name), a.text(f.text); }); };
     auto key = [&](Key& k) { a.number(k.mode), a.number(k.subject); if (k.mode < 0 || std::size_t(k.mode) >= modes_.size()) a.ok = false, k.mode = 0; };
     auto open = [&](Open& q) {
-        key(q.key), a.number(q.depth), a.text(q.decision.ask), facts(q.decision.facts), a.number(q.decision.pass);
+        key(q.key), a.number(q.depth), a.text(q.decision.ask), facts(q.decision.facts), a.number(q.decision.pass), a.number(q.decision.trust), a.number(q.decision.orders), a.number(q.decision.apart);
         a.list(q.decision.options, [&](Option& o) { a.text(o.label), a.text(o.detail), a.number(o.action.mode), a.number(o.action.verb); for (auto& v : o.action.args) a.number(v); a.number(o.prior), a.number(o.further); });
         if (q.decision.options.empty()) a.ok = false;
     };

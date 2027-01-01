@@ -1,5 +1,6 @@
 #include <mind/server.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -161,6 +162,36 @@ int main() {
         for (; t < 60; ++t) a.d.tick(t), b.d.tick(t);
         check(a.w.gold == b.w.gold && a.w.forts == b.w.forts && a.w.bought == b.w.bought, "and leads to the same game");
     }
+    {   // Beside rules: what they find nearly equal the model turns, what they are sure of stands; a list is read both ways; advice is written down and nothing is ordered.
+        struct Staff : Mode {
+            float gap = 0.5f;
+            std::vector<int> done;
+            std::vector<float> told;
+            bool counsel = false;
+            std::string name() const override { return "staff"; }
+            void survey(int, std::vector<Matter>& l) const override { l.push_back({3, 1, 1}); }
+            void frame(int, uint64_t, Decision& d) const override { d.ask = "Where?", d.trust = 1, d.orders = 2, d.options = {{"left", "", {0, 0}, gap}, {"middle", "", {0, 1}, 0}, {"right", "", {0, 2}, 0}}; }
+            Outcome apply(int, const Action& a) override { return done.push_back(a.verb), Outcome{true}; }
+            bool advise(int, uint64_t, const Decision&, const std::vector<float>& odds) override { return counsel && (told = odds, true); }
+        } staff;
+        // It likes the right, and whoever stands first in the list.
+        auto model = std::make_shared<Scripted>([](const Request& r) { Reply a; for (auto& q : r.questions) { std::vector<float> o; for (std::size_t i = 0; i < q.options.size(); ++i) o.push_back((q.options[i].first == "right" ? 0.6f : 0.1f) + (i ? 0 : 0.2f)); a.odds.push_back(o); } return a; });
+        Director d(model);
+        d.add(staff), d.enlist({1, "Coast"});
+        d.tick(0), d.tick(1);
+        check(staff.done == std::vector<int>{2} && d.journal().back().rules == 0 && !d.journal().back().advice, "the model turns what is nearly equal");
+        const auto& o = d.journal().back().odds;
+        check(o.size() == 3 && o[2] > o[0] && o[0] > o[1] && std::abs(o[0] + o[1] + o[2] - 1) < 1e-5f, "the mean over two orders");
+        staff.gap = 5, d.tick(2), d.tick(3);
+        check(staff.done.back() == 0, "and not what the rules are sure of");
+        staff.counsel = true;
+        const std::size_t n = staff.done.size();
+        d.tick(4);
+        check(staff.done.size() == n && staff.told.size() == 3 && d.journal().back().advice, "advice is no order");
+        Director nobody(std::make_shared<Priors>());
+        nobody.add(staff), nobody.enlist({1, "Coast"}), staff.told.clear(), nobody.tick(0), nobody.tick(1);
+        check(staff.told.empty() && staff.done.size() == n + 1 && nobody.journal().back().odds.empty(), "without a model there is no advice, and the rules' order is given");
+    }
     {   // A model that fails leaves the choice to the priors; somebody who is gone is asked no more.
         auto model = std::make_shared<Scripted>([](const Request&) { return Reply{{}, 0, "no connection"}; });
         Game g(model, {});
@@ -172,11 +203,16 @@ int main() {
         check(g.w.forts[2][1] == n && g.d.actors().size() == 1, "whoever is dismissed orders nothing");
     }
     {   // What is sent and what comes back, damaged too.
-        Request r{"the \"council\"", {{"gold", "5\n6"}, {"gold", "7"}}, {{"What?", {{"near", "a hill"}}, {{"wait", ""}, {"go", "now"}}, {1, 0}}}};
+        Request r{"the \"council\"", {{"gold", "5\n6"}, {"gold", "7"}}, {{"What?", {{"near", "a hill"}}, {{"wait", ""}, {"go", "now"}}}}};
         check(body(r) == "{\"state\":{\"you are\":\"the \\\"council\\\"\",\"gold\":\"5\\n6\",\"gold 2\":\"7\"},\"questions\":{\"q0\":{\"type\":\"choice\",\"instructions\":\"near: a hill\\nWhat?\",\"criteria\":{\"o0\":\"wait\",\"o1\":\"go. now\"}}}}", "a request as JSON");
         Reply a;
         const std::string good = "{\"answers\":{\"q0\":{\"probabilities\":{\"o1\":0.75,\"o0\":0.25}}}}";
         check(read(good, r, a) && a.odds[0] == std::vector<float>{0.25f, 0.75f}, "an answer is read whatever its order");
+        Request s{"", {}, {{"Is it so?", {}, {{"We win", ""}, {"We lose", "All of it"}}, true}, {"What?", {}, {{"wait", ""}, {"go", "now"}}}}};
+        check(body(s) == "{\"state\":{},\"questions\":{\"q0o0\":{\"type\":\"noul\",\"instructions\":\"Is it so?\\nWe win\"},\"q0o1\":{\"type\":\"noul\",\"instructions\":\"Is it so?\\nWe lose. All of it\"},\"q1\":{\"type\":\"choice\",\"instructions\":\"What?\",\"criteria\":{\"o0\":\"wait\",\"o1\":\"go. now\"}}}}", "statements are asked one by one");
+        Reply b;
+        check(read("{\"answers\":{\"q0o1\":{\"type\":\"noul\",\"noul\":0.125},\"q1\":{\"probabilities\":{\"o1\":0.75,\"o0\":0.25}},\"q0o0\":{\"noul\":0.5}}}", s, b) && b.odds[0] == std::vector<float>{0.5f, 0.125f} && b.odds[1][1] == 0.75f, "and read");
+        check(!read("{\"answers\":{\"q0o1\":{\"noul\":0.125},\"q1\":{\"probabilities\":{\"o1\":0.75,\"o0\":0.25}}}}", s, b), "all of them or none");
         int taken = 0;
         for (std::size_t n = 0; n < good.size(); ++n) { Reply b; taken += read(good.substr(0, n), r, b) || !b.odds.empty(); }
         check(!taken, "no part of an answer passes for one");

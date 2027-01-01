@@ -89,6 +89,7 @@ struct Json {
 };
 }  // namespace
 
+static std::string said(const std::pair<std::string, std::string>& option) { return option.first + (option.second.empty() ? "" : ". " + option.second); }
 std::string body(const Request& r) {
     std::string o = "{\"state\":{";
     if (!r.who.empty()) o += "\"you are\":", quote(o, r.who), o += r.state.empty() ? "" : ",";
@@ -103,8 +104,12 @@ std::string body(const Request& r) {
         std::string ask;
         for (auto& f : x.facts) ask += f.name + ": " + f.text + "\n";
         ask += x.ask;
+        if (x.apart) {                              // a question for each option: is that so?
+            for (std::size_t i = 0; i < x.options.size(); ++i) o += q || i ? "," : "", quote(o, name('q', q) + name('o', i)), o += ":{\"type\":\"noul\",\"instructions\":", quote(o, ask + (ask.empty() ? "" : "\n") + said(x.options[i])), o += "}";
+            continue;
+        }
         o += q ? "," : "", quote(o, name('q', q)), o += ":{\"type\":\"choice\",\"instructions\":", quote(o, ask), o += ",\"criteria\":{";
-        for (std::size_t i = 0; i < x.options.size(); ++i) o += i ? "," : "", quote(o, name('o', i)), o += ':', quote(o, x.options[i].first + (x.options[i].second.empty() ? "" : ". " + x.options[i].second));
+        for (std::size_t i = 0; i < x.options.size(); ++i) o += i ? "," : "", quote(o, name('o', i)), o += ':', quote(o, said(x.options[i]));
         o += "}}";
     }
     return o + "}}";
@@ -122,7 +127,11 @@ bool read(const std::string& json, const Request& r, Reply& out) {
             const std::size_t q = id.size() > 1 && id[0] == 'q' ? std::size_t(std::strtoul(id.c_str() + 1, nullptr, 10)) : r.questions.size();
             if (q >= r.questions.size()) return false;
             auto& odds = out.odds[q];
-            odds.assign(r.questions[q].options.size(), 0);
+            odds.resize(r.questions[q].options.size());
+            if (r.questions[q].apart) {
+                const std::size_t o = id.find('o'), i = o == std::string::npos ? odds.size() : std::size_t(std::strtoul(id.c_str() + o + 1, nullptr, 10));
+                return i < odds.size() && j.members([&](const std::string& k) { double v = 0; return k == "noul" && j.number(v) && (odds[i] = float(v), ++found[q], true); });
+            }
             return j.members([&](const std::string& k) {
                 if (k != "probabilities") return false;
                 return j.members([&](const std::string& o) {

@@ -35,7 +35,7 @@ struct Action {
 struct Option {
     std::string label, detail;
     Action action;
-    float prior = 0;                                // what a simple rule thinks of it; decides only where there is no model
+    float prior = 0;                                // what the game's own rules think of it; decides where there is no model. Beside a model see Decision::trust
     bool further = false;                           // choosing it leads to another question: Mode::refine
 };
 struct Decision {
@@ -43,6 +43,11 @@ struct Decision {
     std::vector<Fact> facts;                        // about this question alone
     std::vector<Option> options;                    // none: there is nothing to decide after all
     int pass = -1;                                  // the option that does nothing. It is taken only with more than half of the weight, however many others share the rest
+    // How much the model's word counts beside the rules. Below 0 it decides alone. From 0 on the priors are logarithms of weights, and the choice is the greatest prior + trust * log(odds), or log(odds / (1 - odds)) of a statement:
+    // a second opinion, which turns what the rules find nearly equal and leaves alone what they are sure of.
+    float trust = -1;
+    int orders = 1;                                 // the options are read in so many orders and the mean counts: a list of more than three is else half decided by who stands first
+    bool apart = false;                             // each option is a statement, judged by itself as true or not: among many, "wait" would draw the answer. odds are then the chance of each
 };
 // Something that may have to be decided. subject is the mode's own name for it and stays the same from tick to tick.
 struct Matter { uint64_t subject = 0; Tick every = 1; float urgency = 1; };
@@ -67,10 +72,12 @@ public:
     virtual void frame(int actor, uint64_t subject, Decision&) const = 0;      // only for matters whose turn has come
     virtual void refine(int actor, const Action&, Decision&) const {}          // after an option with `further`: where, how much
     virtual Outcome apply(int actor, const Action&) = 0;                       // checks again: other orders of the same tick went before it
+    // For a game whose rules decide by themselves, at their own time: the answer is advice, the mode writes it down for them and returns true, and nothing is applied. odds is never empty.
+    virtual bool advise(int actor, uint64_t subject, const Decision&, const std::vector<float>& odds) { return (void)actor, (void)subject, (void)odds, false; }
 };
 
 // ---- The model -------------------------------------------------------------------------------------------------
-struct Question { std::string ask; std::vector<Fact> facts; std::vector<std::pair<std::string, std::string>> options; std::vector<float> priors; };
+struct Question { std::string ask; std::vector<Fact> facts; std::vector<std::pair<std::string, std::string>> options; bool apart = false; };
 struct Request { std::string who; std::vector<Fact> state; std::vector<Question> questions; };         // one actor, one situation, questions that do not see each other's answers
 struct Reply { std::vector<std::vector<float>> odds; float ms = 0; std::string fault; };                // odds of each option of each question
 class Model {
@@ -80,14 +87,12 @@ public:
     virtual Reply take(uint64_t ticket) = 0;                // waits for it
     virtual std::string status() const = 0;
 };
-// The highest prior. Also what decides wherever a model has no answer.
+// Nobody: it has no answer, and the highest prior decides, as wherever a model has none.
 class Priors : public Model {
 public:
     void submit(uint64_t ticket, Request r) override;
     Reply take(uint64_t ticket) override;
     std::string status() const override { return "no model: the highest prior decides"; }
-private:
-    std::map<uint64_t, Reply> ready_;
 };
 // Any function in place of a model, for tests and for playing back answers.
 class Scripted : public Model {
@@ -117,10 +122,12 @@ struct Entry {                                      // one decision, for whoever
     uint64_t serial = 0;
     Tick asked = 0, held = 0;
     int actor = 0, mode = 0, pick = -1;
+    int rules = -1;                                 // what the priors alone would have taken
+    bool advice = false;                            // the mode has written it down for the game's own rules: pick is the likeliest answer, and no order
     uint64_t subject = 0;
     std::vector<Fact> state;
     Decision decision;
-    std::vector<float> odds;                        // empty: nobody was asked
+    std::vector<float> odds;                        // empty: nobody was asked, or nobody answered
     float ms = 0;                                   // of the whole round
     std::string fault;
     Outcome outcome;
@@ -172,6 +179,8 @@ private:
     void put(const Actor&, const Round&);
     std::vector<Fact> state(const Actor&, const Desk&) const;
     int choose(const Actor&, const Open&, const std::vector<float>& odds, Tick asked, std::size_t place) const;
+    double chance(const Actor&, Tick asked, std::size_t place) const;
+    void tell(Entry, Decision);
     template <class A> void visit(A&);
 public:
     Settings settings;
