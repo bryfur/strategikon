@@ -21,12 +21,12 @@ int64_t spend(int64_t pot, const int64_t (&want)[kAbroad], const int (&share)[kA
     for (int round = 0; round < kAbroad && pot > 0; ++round) {
         int64_t total = 0;
         for (int i = 0; i < kAbroad; ++i)
-            if (got[i] < want[i]) total += std::max(1, share[i]);
+            if (got[i] < want[i]) total += (share[i] ? share[i] : kFine);
         if (!total) break;
         const int64_t opening = pot;
         for (int i = 0; i < kAbroad; ++i) {
             if (got[i] >= want[i]) continue;
-            const auto paid = std::min(want[i] - got[i], mul(opening, std::max(1, share[i]), total));
+            const auto paid = std::min(want[i] - got[i], mul(opening, (share[i] ? share[i] : kFine), total));
             got[i] += paid;
             pot -= paid;
         }

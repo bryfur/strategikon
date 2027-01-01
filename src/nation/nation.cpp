@@ -27,6 +27,8 @@ const char* const kLimitName[kLimits] = {"factory floor", "steel", "copper", "al
 
 namespace {
 using namespace strategikon::resources;
+// Shares to divide by. Whoever has none has a thousandth all the same: what the others leave lying is his.
+template <size_t N> std::array<int, N> weights(const int (&share)[N]) { std::array<int, N> w; for (size_t i = 0; i < N; ++i) w[i] = share[i] ? share[i] : kFine; return w; }
 }  // namespace
 
 bool readDate(std::string_view t, int& day) {
@@ -473,7 +475,7 @@ void Economy::railway(const Demand& d, int dim) {
     can = part(can, 1000 - bombedShop_[RailShop]);
     can = part(can, std::min<int64_t>(1000, 300 + part(region(kPlants), 700)));
     int64_t got[kLoads];
-    divide(want, policy.rail, kLoads, can, got);
+    divide(want, weights(policy.rail).data(), kLoads, can, got);
     for (int i = 0; i < kLoads; ++i) railShare_[i] = int32_t(part(want[i] ? mul(1000, got[i], want[i]) : 1000, i == LoadArmy ? 1000 : haul()));   // the last miles go by lorry
     now_.railWant += int32_t(sum(want, kLoads)), now_.railDone += int32_t(sum(got, kLoads));       // in loads; to thousands at the end
     wagons_ -= mul(wagons_, D.get("wagon_wear"), 1000000) / dim, locomotives_ -= mul(locomotives_, D.get("locomotive_wear"), 1000000) / dim;
@@ -721,7 +723,7 @@ void Economy::fronts(const Demand& d, Supply& s, int dim) {
     for (int c = 0; c < kShells; ++c) {
         int64_t want[kFronts], got[kFronts];
         for (int f = 0; f < kFronts; ++f) want[f] = part(d.front[f].shells[c], move), now_.shellsAsked[c] += d.front[f].shells[c];
-        divide(want, policy.front, kFronts, shells_[c] / 3, got);
+        divide(want, weights(policy.front).data(), kFronts, shells_[c] / 3, got);
         for (int f = 0; f < kFronts; ++f) shells_[c] -= got[f], now_.fired[c] += got[f], ship(f, c, got[f]);
     }
 
@@ -741,7 +743,7 @@ void Economy::fronts(const Demand& d, Supply& s, int dim) {
         for (int c = 0; c < kClaims; ++c) got[c] = std::min(want[c], mul(issue, policy.fuel[k][c], w)), left -= got[c];
         int64_t more[kClaims], extra[kClaims];
         for (int c = 0; c < kClaims; ++c) more[c] = c == ClaimCivil ? 0 : want[c] - got[c];
-        divide(more, policy.fuel[k], kClaims, left, extra);
+        divide(more, weights(policy.fuel[k]).data(), kClaims, left, extra);
         for (int c = 0; c < kClaims; ++c) {
             got[c] += extra[c];
             stock_[m] -= got[c], now_.used[m] += got[c], now_.fuel[k][c] += got[c], now_.fuelAsked[k][c] += want[c];
@@ -753,7 +755,7 @@ void Economy::fronts(const Demand& d, Supply& s, int dim) {
             for (int f = 0; f < kFronts; ++f) fw[f] = part(d.front[f].fuel[k], move);
             if (k == 0) have = std::max<int64_t>(0, have - mul(D.get("avgas_training") / dim, got[c], std::max<int64_t>(1, want[c])));
             else have = std::max<int64_t>(0, have - mul((k == 1 ? D.get("petrol_home_army") : D.get("diesel_home_army")) / dim, got[c], std::max<int64_t>(1, want[c])));
-            divide(fw, policy.front, kFronts, have, fg);
+            divide(fw, weights(policy.front).data(), kFronts, have, fg);
             for (int f = 0; f < kFronts; ++f) ship(f, kShells + k, fg[f]);
         }
     }
@@ -787,14 +789,14 @@ void Economy::fronts(const Demand& d, Supply& s, int dim) {
         hospital_[3] += part(hurt, lab_.heal ? std::min<int64_t>(1000 - D.get("wounded_discharged"), part(D.get("wounded_return"), 1000 + lab_.heal)) : D.get("wounded_return"));
         want[f] = part(std::max<int64_t>(0, q.men), move);
     }
-    divide(want, policy.front, kFronts, ready_ / 4, got);
+    divide(want, weights(policy.front).data(), kFronts, ready_ / 4, got);
     for (int f = 0; f < kFronts; ++f) ready_ -= got[f], field_ += got[f], now_.replaced += got[f], ship(f, kShells + 3, got[f]);
     for (int k = 0; k < kKinds; ++k) {
         int64_t have = 0, w2 = 0;
         for (int f = 0; f < kFronts; ++f) w2 += want[f] = part(d.front[f].want[k], move);
         if (w2 == 0) continue;
         for (size_t i = 0; i < D.designs.size(); ++i) if (D.designs[i].kind == k) have += depot_[i];
-        divide(want, policy.front, kFronts, have / 5, got);     // a depot is not emptied in a day
+        divide(want, weights(policy.front).data(), kFronts, have / 5, got);     // a depot is not emptied in a day
         for (int f = 0; f < kFronts; ++f) {
             int64_t by[kDesigns] = {};
             issue(Kind(k), got[f], by);
@@ -1186,7 +1188,7 @@ Conference conference(const Economy& e, const Policy& p) {
 }
 Policy allot(const Economy& e, Policy p, const int64_t (&steel)[kOffices]) {
     const Conference c = conference(e, p);
-    int64_t w = 0, before[kUses];
+    int64_t w = 0, before[kUses], asked[kUses];
     for (int u = 0; u < kUses; ++u) w += before[u] = int64_t(p.steel[u]) * (1000 + urgency(p, *e.data, u)) / 1000;
     for (int64_t& b : before) b = mul(c.steel, b, std::max<int64_t>(1, w));
     for (int u = 0; u < kUses; ++u) {
@@ -1195,9 +1197,12 @@ Policy allot(const Economy& e, Policy p, const int64_t (&steel)[kOffices]) {
         int64_t had = 0, could = 0;
         for (int k = 0; k < kUses; ++k) if (officeOf(k) == o) had += before[k], could += k < kShops ? e.appetite(Shop(k)) : 1;
         const int64_t now = had > 0 ? mul(steel[o], before[u], had) : mul(steel[o], u < kShops ? e.appetite(Shop(u)) : 1, std::max<int64_t>(1, could));
-        p.steel[u] = int(std::max<int64_t>(0, now) / 100 / (1000 + urgency(p, *e.data, u)));   // in hundreds of tonnes: only proportions count
-        if (u < kShops && std::llabs(now - before[u]) * 100 > before[u]) p.floor[u] = int(std::clamp<int64_t>(before[u] > 0 ? mul(std::max(1, p.floor[u]), now, before[u]) : 30, 1, 100000));      // floor to work it
+        asked[u] = std::max<int64_t>(0, now) / (1000 + urgency(p, *e.data, u));
+        if (u < kShops && std::llabs(now - before[u]) * 100 > before[u]) p.floor[u] = int(std::clamp<int64_t>(before[u] > 0 ? mul(p.floor[u] ? p.floor[u] : kFine, now, before[u]) : 30 * kFine, 1, 100000 * kFine));      // floor to work it
     }
+    // As shares of a whole of a hundred thousand, as the tables have them.
+    const int64_t whole = std::max<int64_t>(1, sum(asked, kUses));
+    for (int u = 0; u < kUses; ++u) p.steel[u] = int(mul(asked[u], 1000 * kFine, whole));
     return p;
 }
 
@@ -1285,9 +1290,18 @@ static uint64_t tables(const Data& d) {
     for (char c : all) h = (h ^ uint8_t(c)) * 1099511628211ull;
     return h;
 }
+static constexpr uint64_t kFineMark = 0x66696e6573686172ull;     // in the mark of a file: its shares are hundred-thousandths
+// A file from before: its shares are thousandths. What the papers and his levers make of them is reckoned anew, for it was rounded to whole ones.
+void Economy::finer() {
+    const auto all = ::nation::list(policy, *data);
+    for (auto& n : plan_) n *= kFine;
+    for (auto& [name, v] : all) if (isShare(name)) set(policy, *data, name, v * kFine);
+    for (auto& a : his_) if (size_t(a.dial) < all.size() && isShare(all[size_t(a.dial)].first)) a.without *= kFine, a.value *= kFine;
+    for (auto& a : his_) if (size_t(a.dial) < all.size() && isShare(all[size_t(a.dial)].first)) weigh(a.dial);
+}
 std::vector<uint8_t> Economy::save() const {
     Writer w;
-    uint64_t key = tables(*data);
+    uint64_t key = tables(*data) ^ kFineMark;
     w.raw(&key, 1);
     Economy c = *this;
     c.visit(w), w.list(c.months_), w.raw(&c.now_, 1);           // the books last: they are for reading, not for reckoning
@@ -1299,11 +1313,13 @@ bool Economy::load(const std::vector<uint8_t>& bytes, std::shared_ptr<const Data
     e.data = std::move(d);
     Reader r{bytes};
     uint64_t key = 0;
-    if (r.raw(&key, 1); !r.ok || key != tables(*e.data)) return false;
+    const uint64_t own = tables(*e.data);
+    if (r.raw(&key, 1); !r.ok || (key != own && key != (own ^ kFineMark))) return false;
     e.visit(r), r.list(e.months_), r.raw(&e.now_, 1);
     if (r.ok && r.at < bytes.size()) r.list(e.works_), r.list(e.echoes_);
     if (!e.peace_.on && e.data->war) e.data = e.data->war;
     for (auto& w : e.works_) r.ok = r.ok && w.kind >= 0 && w.kind < Work::kWorks && w.what >= 0 && size_t(w.what) < (w.kind <= Work::Turn ? e.data->types.size() : w.kind == Work::Pieces ? size_t(kDesigns) : size_t(kShops)) && w.formation < int(e.formations_.size());
+    if (key == own && r.ok) e.finer();
     e.arrange();
     if (!r.ok || r.at != bytes.size() || e.held_.size() != e.data->regions.size() || e.route_.size() != e.data->routes.size() || e.flow_.size() != e.data->routes.size() || e.cohort_.size() != e.data->cohorts.size()) return false;
     *this = std::move(e);
@@ -1322,22 +1338,22 @@ const char* const kServiceId[kServices] = {"army", "air", "navy"};
 const char* const kLoadId[kLoads] = {"army", "coal", "industry", "food"};
 const char* const kMissionId[kMissions] = {"superiority", "support", "interdiction", "strategic"};
 // One walk over every setting with its bounds, used to read, to write and to list them.
-constexpr int64_t kMost = 1000000;                              // of a share: only proportions count
+constexpr int64_t kMost = 1000000, kShare = kMost * kFine;       // the most of a weight, and of a share: only proportions count
 template <class F> void walk(Policy& p, const Data& d, F&& f) {
     std::string n;
-    for (int i = 0; i < kUses; ++i) f(std::string("steel.") + kUseId[i], p.steel[i], 0, kMost);
-    for (int i = 0; i < kShops; ++i) f(std::string("floor.") + kUseId[i], p.floor[i], 0, kMost);
+    for (int i = 0; i < kUses; ++i) f(std::string("steel.") + kUseId[i], p.steel[i], 0, kShare);
+    for (int i = 0; i < kShops; ++i) f(std::string("floor.") + kUseId[i], p.floor[i], 0, kShare);
     for (size_t i = 0; i < d.designs.size(); ++i) if (!d.designs[i].own) f("mix." + d.designs[i].id, p.mix[i], 0, kMost * 10);
-    for (int i = 0; i <= kPlants; ++i) f(std::string("invest.") + kPlantId[i], p.invest[i], 0, kMost);
-    for (int i = 0; i < kShells; ++i) f(std::string("shells.") + kShellId[i], p.shells[i], 0, kMost);
+    for (int i = 0; i <= kPlants; ++i) f(std::string("invest.") + kPlantId[i], p.invest[i], 0, kShare);
+    for (int i = 0; i < kShells; ++i) f(std::string("shells.") + kShellId[i], p.shells[i], 0, kShare);
     f("avgas", p.avgas, 0, 600), f("petrol", p.petrol, 0, 1000), f("release", p.release, 5, 365);
-    for (int k = 0; k < kFuels; ++k) for (int c = 0; c < kClaims; ++c) f(std::string("fuel.") + kFuelId[k] + "." + kClaimId[c], p.fuel[k][c], 0, kMost);
-    for (int i = 0; i < kFronts; ++i) f(std::string("front.") + kFrontId[i], p.front[i], 0, kMost);
+    for (int k = 0; k < kFuels; ++k) for (int c = 0; c < kClaims; ++c) f(std::string("fuel.") + kFuelId[k] + "." + kClaimId[c], p.fuel[k][c], 0, kShare);
+    for (int i = 0; i < kFronts; ++i) f(std::string("front.") + kFrontId[i], p.front[i], 0, kShare);
     for (int i = 0; i < kServices; ++i) f(std::string("callup.") + kServiceId[i], p.callup[i], 0, 1000000);
     f("oldest", p.oldest, earliestCohort, latestCohort), f("youngest", p.youngest, earliestCohort, latestCohort), f("protect", p.protect, 0, 1000), f("comb", p.comb, 0, 500000);
-    for (int i = 0; i < kLoads; ++i) f(std::string("rail.") + kLoadId[i], p.rail[i], 0, kMost);
+    for (int i = 0; i < kLoads; ++i) f(std::string("rail.") + kLoadId[i], p.rail[i], 0, kShare);
     f("railtroops", p.railTroops, 0, 1000);
-    for (int i = 0; i < kFronts; ++i) for (int m = 0; m < kMissions; ++m) f(std::string("air.") + kFrontId[i] + "." + kMissionId[m], p.air[i][m], 0, kMost);
+    for (int i = 0; i < kFronts; ++i) for (int m = 0; m < kMissions; ++m) f(std::string("air.") + kFrontId[i] + "." + kMissionId[m], p.air[i][m], 0, kShare);
     for (size_t i = 0; i < d.types.size() && i < 16; ++i) f("raise." + d.types[i].id, p.raise[i], 0, 100), f("disband." + d.types[i].id, p.disband[i], 0, 100);
     for (size_t i = 0; i < d.types.size() && i < 16; ++i) if (d.types[i].becomes >= 0) f("convert." + d.types[i].id, p.convert[i], 0, 100);
     int programme = p.programme;
@@ -1350,7 +1366,7 @@ template <class F> void walk(Policy& p, const Data& d, F&& f) {
     f("olds", p.olds, 0, 1000);
     f("urgent", p.urgent, 0, (1 << kProgrammes) - 1);
     static const char* const abroad[kAbroad] = {"food", "fibres", "ore", "oil", "metals", "rubber", "rest", "arms"};
-    for (int i = 0; i < kAbroad; ++i) f(std::string("abroad.") + abroad[i], p.abroad[i], 0, kMost);
+    for (int i = 0; i < kAbroad; ++i) f(std::string("abroad.") + abroad[i], p.abroad[i], 0, kShare);
     for (size_t i = 0; i < d.routes.size() && i < size_t(kRoutes); ++i) if (d.routes[i].dial && !d.routes[i].late) f("route." + d.routes[i].id, p.route[i], 0, 3000);
     f("freeexport", p.dollars, 0, 1000);
     f("term", p.term, 6, 36), f("courses", p.courses, 0, 100000), f("cadets", p.cadets, 0, 6000), f("spares", p.spares, 0, 300), f("week", p.week, 36, 66), f("money", p.money, 200, 1500);
@@ -1358,6 +1374,10 @@ template <class F> void walk(Policy& p, const Data& d, F&& f) {
     for (size_t i = 0; i < d.designs.size(); ++i) if (d.designs[i].own) f("mix." + d.designs[i].id, p.mix[i], 0, kMost * 10);      // last of all: a dial is known by its place
 }
 }  // namespace
+bool isShare(std::string_view key) {
+    for (const std::string_view group : {"steel.", "floor.", "invest.", "shells.", "fuel.", "front.", "rail.", "air.", "abroad."}) if (key.substr(0, group.size()) == group) return true;
+    return false;
+}
 bool set(Policy& p, const Data& d, std::string_view key, int64_t value) {
     bool found = false;
     walk(p, d, [&](const std::string& n, auto& v, int64_t low, int64_t high) { if (!found && n == key) v = static_cast<std::remove_reference_t<decltype(v)>>(std::clamp(value, low, high)), found = true; });
@@ -1400,15 +1420,19 @@ namespace { int placeOf(const Policy& p, const Data& d, const std::string& key) 
 void Economy::weigh(int dial) {
     const Answer* last = nullptr;
     int64_t up = 1, down = 1, v = 0;
-    bool any = false;
-    for (auto& a : his_) if (a.dial == dial) { any = true, v = a.without; if (a.percent) up *= a.percent, down *= 100; else last = &a; }
+    bool any = false, hand = false;
+    for (auto& a : his_) if (a.dial == dial) { any = true, hand |= a.step != 0, v = a.without; if (a.percent) up *= a.percent, down *= 100; else last = &a; }
     if (!any) return;
+    const std::string key = ::nation::list(policy, *data)[size_t(dial)].first;
     if (last) v = last->value;
-    else if (v > 0 && up != down) {                             // a small number moves by one at least, and is never nothing where something was
-        const int64_t w = (v * up * 2 + down) / (down * 2);
-        v = std::max<int64_t>(up > 0, w == v ? v + (up > down ? 1 : -1) : w);
+    else if (v > 0 && up != down) {                             // never nothing where something was
+        int64_t w = (mul(v, up * 2, down) + 1) / 2;
+        // What a paper promises is what happens, to a hundred-thousandth. Where he moves a lever himself a share moves by a thousandth at least, if it has as much; a number that is no share by one.
+        const int64_t least = !isShare(key) ? 1 : hand ? kFine : 0;
+        if (std::llabs(w - v) < least && (up > down || v > least || least == 1)) w = v + (up > down ? least : -least);
+        v = std::max<int64_t>(up > 0, w);
     }
-    set(policy, *data, ::nation::list(policy, *data)[size_t(dial)].first, v);
+    set(policy, *data, key, v);
 }
 void Economy::rule(const std::string& key, int64_t value) {
     const int i = his_.empty() ? -1 : placeOf(policy, *data, key);
