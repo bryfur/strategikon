@@ -100,7 +100,10 @@ std::string wrong(const Data& d, std::string_view nation, const TankDraft& t, co
     const Gun* g = d.gun(nation, t.gun);
     if (!h || !g) return "It has no hull or no gun.";
     if (!fits(*h, *g, m.turret)) return m.turret ? "The " + g->name + " needs a turret ring of " + metres(g->ring) + ". The " + h->name + " has " + metres(h->ring) + (fits(*h, *g, false) ? ". In the hull, without a turret, it would fit." : ", and its hull is too narrow for it as well.") : "The " + g->name + " is too great for this hull, even without a turret.";
-    if (m.turret && !seats(*h, *g, t.men)) return std::string(t.men == 2 ? "Two" : "Three") + " men have no room beside that gun.";
+    // As many men as sat in it as it was built have room beside that gun, and beside a smaller one: the rule of thumb is for what nobody has tried.
+    const Gun* g0 = d.gun(nation, h->gun);
+    const bool tried = t.men <= h->turret && g0 && g->ring <= g0->ring;
+    if (m.turret && !tried && !seats(*h, *g, t.men)) return std::string(t.men == 2 ? "Two" : "Three") + " men have no room beside that gun.";
     if (m.load > 1100) return "It would break its springs: " + std::to_string((m.load - 1000) / 10) + " % more than they were made for.";
     if (t == usual(d, *h)) return "This is the " + h->name + " as it is. Change something.";
     return "";
