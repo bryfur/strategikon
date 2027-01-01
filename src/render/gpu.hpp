@@ -90,6 +90,9 @@ public:
     Image image(const ImageInfo& i);
     Textures textures(std::initializer_list<const Image*> images);      // binding 0, 1, ... of a set
     Pipeline pipeline(const PipelineInfo& p);
+    // What the driver has made of the shaders, kept in a file from one start to the next: else every start waits for it again. remember() once, right after init(); keep() when all are made, and by itself at the end.
+    void remember(const std::string& file);
+    void keep();
     void destroy(Buffer& b);
     void destroy(Image& i);
     void destroy(Textures& t);
@@ -129,6 +132,7 @@ public:
     bool small = false;                                 // no graphics card of its own: spare it
     uint32_t mostLayers = 256;                          // in an image
     uint64_t mostBytes = 1ull << 27;                    // in a buffer that shaders read
+    bool aside = false;                                 // pipeline() may be called by another thread than the one that draws
     bool bc7 = false;                                   // it can read Format::Bc7 and Bc7S; without, no such image may be made
     static constexpr size_t kConstants = 64;
 

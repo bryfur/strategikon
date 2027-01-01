@@ -7,8 +7,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <volk.h>
 #include <vk_mem_alloc.h>
@@ -191,7 +195,12 @@ struct Gpu::Impl {
         while (n < gone.size() && gone[n].first <= done) gone[n].second(), ++n;
         gone.erase(gone.begin(), gone.begin() + long(n));
     }
+    VkPipelineCache cache = VK_NULL_HANDLE;
+    std::string cacheFile;
+    size_t cached = 0;                                  // bytes in the file
+    std::recursive_mutex making;                        // pipelines may be made by a thread beside the one that draws
     VkDescriptorSetLayout textureSet(uint32_t n) {
+        std::lock_guard l_(making);
         auto& l = textureSets[n];
         if (l) return l;
         std::vector<VkDescriptorSetLayoutBinding> b(n);
@@ -202,6 +211,7 @@ struct Gpu::Impl {
         return l;
     }
     VkPipelineLayout layout(uint32_t a, uint32_t b) {
+        std::lock_guard l_(making);
         auto& l = layouts[{a, b}];
         if (l) return l;
         VkDescriptorSetLayout s[4] = {commonSet, bufferSet, a || b ? textureSet(a) : VK_NULL_HANDLE, b ? textureSet(b) : VK_NULL_HANDLE};
@@ -269,7 +279,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
         }
     }
     if (!i.physical) giveUp("no graphics card with Vulkan 1.3, or an old driver");
-    name = props.deviceName, small = props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, mostLayers = props.limits.maxImageArrayLayers, mostBytes = props.limits.maxStorageBufferRange;
+    aside = true, name = props.deviceName, small = props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, mostLayers = props.limits.maxImageArrayLayers, mostBytes = props.limits.maxStorageBufferRange;
     i.tick = props.limits.timestampPeriod;
 
     float prio = 1;
@@ -364,6 +374,8 @@ Gpu::~Gpu() {
     if (!i.device) return;
     if (!i.window) destroy(target);
     waitIdle();
+    keep();
+    if (i.cache) vkDestroyPipelineCache(i.device, i.cache, nullptr);
     for (auto& f : i.frames) {
         auto* r = static_cast<VBuffer*>(f.ring.handle);
         vmaDestroyBuffer(i.vma, r->buffer, r->memory), delete r;
@@ -613,6 +625,37 @@ void Gpu::write(const Image& m, const Part& p, const void* data, uint64_t bytes)
     vkCmdCopyBufferToImage(i_->copies(), from, of(m).image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
 }
 
+static uint64_t sumOf(const std::vector<char>& b, size_t from) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = from; i < b.size(); ++i) h = (h ^ uint8_t(b[i])) * 1099511628211ull;
+    return h;
+}
+// The driver looks whether the data is its own (another card, a newer driver: it begins anew); that the file is whole we look ourselves.
+void Gpu::remember(const std::string& file) {
+    std::vector<char> b;
+    if (std::ifstream in(std::filesystem::path(file), std::ios::binary); in) b.assign(std::istreambuf_iterator<char>(in), {});
+    uint64_t sum = 0;
+    if (b.size() > 8) std::memcpy(&sum, b.data(), 8);
+    const bool whole = b.size() > 8 && sum == sumOf(b, 8);
+    VkPipelineCacheCreateInfo c{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    if (whole) c.initialDataSize = b.size() - 8, c.pInitialData = b.data() + 8;
+    if (vkCreatePipelineCache(i_->device, &c, nullptr, &i_->cache) != VK_SUCCESS) c.initialDataSize = 0, vkCreatePipelineCache(i_->device, &c, nullptr, &i_->cache);
+    i_->cacheFile = file, i_->cached = whole ? b.size() : 0;
+}
+void Gpu::keep() {
+    size_t n = 0;
+    if (!i_->cache || i_->cacheFile.empty() || vkGetPipelineCacheData(i_->device, i_->cache, &n, nullptr) != VK_SUCCESS || n + 8 == i_->cached || !n) return;
+    std::vector<char> b(n + 8);
+    if (vkGetPipelineCacheData(i_->device, i_->cache, &n, b.data() + 8) != VK_SUCCESS) return;
+    b.resize(n + 8);
+    const uint64_t sum = sumOf(b, 8);
+    std::memcpy(b.data(), &sum, 8);
+    const std::filesystem::path to = i_->cacheFile, fresh = i_->cacheFile + ".new";
+    std::error_code e;
+    if (std::ofstream o(fresh, std::ios::binary); !o.write(b.data(), std::streamsize(b.size())).flush()) { o.close(), std::filesystem::remove(fresh, e); return; }
+    std::filesystem::rename(fresh, to, e), i_->cached = b.size();
+}
+
 Pipeline Gpu::pipeline(const PipelineInfo& p) {
     VkShaderModule m[2];
     VkPipelineShaderStageCreateInfo st[2];
@@ -657,7 +700,7 @@ Pipeline Gpu::pipeline(const PipelineInfo& p) {
     for (int k = 0; k < 2; ++k) if (p.textures[k]) n[k] = static_cast<VTextures*>(p.textures[k].handle)->count;
     c.layout = i_->layout(n[0], n[1]);
     auto* out = new VPipeline{VK_NULL_HANDLE, c.layout, p.buffers};
-    check(vkCreateGraphicsPipelines(i_->device, VK_NULL_HANDLE, 1, &c, nullptr, &out->pipeline), "pipeline");
+    check(vkCreateGraphicsPipelines(i_->device, i_->cache, 1, &c, nullptr, &out->pipeline), "pipeline");
     for (uint32_t i = 0; i < stages; ++i) vkDestroyShaderModule(i_->device, m[i], nullptr);
     return {out};
 }
