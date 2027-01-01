@@ -162,9 +162,9 @@ uint32_t Models::level(const Pack::Model& m, uint32_t l, float pixels, int32_t& 
 void Models::fetch(bool first) {
     const bool far = pack_.far();
     if (far && first) {
-        // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or when a quarter of a minute has been played.
+        // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or the game expects it (expect()).
         // Then before the globe's fine pictures, the weather and any texture.
-        { std::unique_lock l(mutex_); wake_.wait(l, [&] { return stop_ || wanted_ || frames_ > kLater; }); if (stop_) return; }
+        { std::unique_lock l(mutex_); wake_.wait(l, [&] { return stop_ || wanted_; }); if (stop_) return; }
         map::later = map::soon = true;
         std::vector<std::vector<uint8_t>> raw;
         if (!readShapes(raw)) fprintf(stderr, "the shapes of the models are damaged: none are drawn\n");
@@ -342,7 +342,7 @@ void Models::use(const Pipeline& p, const Buffer& instances, Textures land) cons
 
 // The shapes are; or else they are wanted.
 bool Models::here() {
-    if (!shaped_ && !wanted_) { std::lock_guard l(mutex_); wanted_ = true; }
+    expect();
     return shaped_;
 }
 

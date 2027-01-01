@@ -22,7 +22,9 @@ public:
     bool there() const { return there_; }
     Textures near() const { return near_; }     // ground, coast, shade: for the chart's own sea
     float least(int k) const { return k < int(least_.size()) ? float(least_[size_t(k)]) : 0.0f; }     // the finest level there is of picture k of shaders/globe.glsl
-    bool settled() const { return !there_ || done_ >= wanted_; }        // every picture is in
+    bool settled() const { return !there_ || done_ >= (fine ? wanted_ : coarse_); }        // every picture is in
+    // The finest levels are nine tenths of the whole, and nobody sees them who looks at the chart's own land. Over a line to a server the game sets this only once somebody looks at the globe from near.
+    std::atomic<bool> fine{true};
     bool begun() const { return ready_; }       // enough to be drawn
     // Once a frame, outside passes: takes in what has been read.
     void prepare(const Camera& cam, float w, float h, float month, float wash, bool special);
@@ -75,8 +77,9 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     struct Come { uint32_t chunk; std::vector<uint8_t> bytes; };
+    bool isFine(const map::Globe::Chunk& c) const;
     std::deque<Come> come_;
-    size_t done_ = 0, wanted_ = 0;
+    size_t done_ = 0, wanted_ = 0, coarse_ = 0;
     std::atomic<bool> stop_ = false, lost_ = false;
 };
 

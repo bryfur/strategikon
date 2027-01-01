@@ -45,6 +45,7 @@ public:
 
     const Pack& pack() const { return pack_; }
     bool here();                                        // the shapes are on the graphics card; else it is noted that they are wanted
+    void expect() { if (!shaped_ && !wanted_) { std::lock_guard l(mutex_); wanted_ = true; } }         // somebody is on his way down to where they are seen: every frame, if need be
     bool awaited() const { return wanted_ && !shaped_; }      // the picture had models in it, and their shapes have not come yet: from a server
     bool settled() const { return missing_ == 0; }     // nothing in the last picture lacked its textures, or its shape
     int find(std::string_view name) const { return pack_.find(name); }
@@ -96,7 +97,7 @@ private:
     bool shaped_ = false, wanted_ = false;              // the shapes are on the graphics card; were missed in this frame
     bool been_ = false;                                 // there was a picture with textures in it
     int frames_ = 0;
-    static constexpr int kFirst = 30, kLater = 900;     // frames before anything is fetched that is not in the picture; before the shapes are, if nobody has missed them
+    static constexpr int kFirst = 30;                   // frames before anything is fetched that is not in the picture
     std::vector<Pack::Level> shown_;                    // levels as the graphics card has them: page kNoPage until it is there
     static constexpr uint32_t kNoPage = ~0u, kSmall = 0x80000000;       // the page is not here: no picture; or its small one, by its number in the file
     uint32_t none(uint32_t page) const { return small_ ? kSmall | page : kNoPage; }
