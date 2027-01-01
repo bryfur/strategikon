@@ -137,6 +137,7 @@ struct Data {
         int star = -1;                                          // what history chose, and what silence means. Never shown. -1: the text names none, and silence changes nothing
         // A letter: it has no quarter, and comes when what it needs is so (letters.txt, docs/questions.md, section 6). `star` is what silence means, whether history chose it or not.
         bool letter = false;
+        bool kept = false;                                      // its answers touch what a state did to people, and only history's is given where no player leads: nobody else is asked
         bool other = false;                                     // it is written to the half that has broken away from `power` in a war inside the country ("half other" in letters.txt), and only while that war lasts
         int by = -1;                                            // the power that writes; its own: one of its offices. -1: a country that is no power of these tables, Washington or Lisbon
         std::string land;                                       // whose name the map has, if `by` is -1
@@ -173,6 +174,7 @@ struct Data {
         std::string id, title, aim, text, wanted, won, picture;
         int power = -1, weight = 0;                             // points for a government the computer leads
         bool history = false, here = true;                      // here: some of it is of this start
+        bool kept = false;                                      // as Matter::kept: while it is open to a government nobody but the dice chooses for it
         std::vector<int> steps, against;                        // against: paths that cannot be walked at the same time
         std::vector<std::pair<Facts, int>> more;
         std::vector<std::pair<Facts, std::string>> fails;
@@ -392,7 +394,7 @@ public:
     void settle(int matter, int answer);                        // at once. -1: it is left as it is
     void lay(int matter) { const auto& m = data->matters[size_t(matter)]; matter_ = matter, matterDue_ = last_.day + m.days, lastAsked_ = last_.day; }      // that paper lies on his desk now, whatever it needs: for a test that wants to see it
     void suffer(const std::vector<Effect>& l, int by) { for (auto& e : l) effect(e, by); }        // all of that, now: for a test of what follows from it
-    bool offered(int matter, int answer) const { const auto& a = data->matters[size_t(matter)].answers[size_t(answer)]; return (books || !a.books) && holds(a.when, last_); }          // some wait for the books of a country that has none yet, or for the world to be so
+    bool offered(int matter, int answer) const { const auto& m = data->matters[size_t(matter)]; const auto& a = m.answers[size_t(answer)]; return ((books && player >= 0 && his(m)) || !a.books) && holds(a.when, last_); }          // some wait for the books of a country that has none yet, or for the world to be so
     bool askable(int matter) const;
     void carry(const std::vector<Effect>& l) { if (player >= 0) for (auto& e : l) effect(e, player); }        // what he has set going on the map himself
     bool awaits(Effect::Kind k) const { for (auto& [day, e] : later_) if (e.kind == k && e.by == player) return true; return false; }        // something of his that is under way
@@ -564,6 +566,25 @@ public:
     bool granted(int p, const Data::Ask& a) const;              // it is so already
     std::vector<Data::Ask> asked(int step) const;               // everybody it would ask
     Answered answers(int step, const Data::Ask& a) const;       // what he would say, if all of them were asked today
+    // council.cpp: what a government that nobody leads answers to the questions of its quarter. None of it is saved here but the answers: whoever runs the war keeps the rest.
+    enum class Council : uint8_t { History, Temper } council = Council::History;
+    Bits guided;                                                // powers in whose place somebody outside answers
+    int temper(int power) const;                                // what it is like in this world, tenths: 10 as firm as one in six, -10 as soft
+    std::vector<int> sits(int power) const;                     // matters that lie before its council today
+    int speaks(int matter, int answer) const;                   // by the rules, tenths of points
+    std::vector<std::pair<int, int>> answers(int matter) const; // what it can answer and the points of each; -1: to leave it as it is
+    static int thrown(const std::vector<std::pair<int, int>>& table, uint32_t dice);       // one of them, by that throw
+    uint32_t dice(int matter) const;                            // of a question, and of the long aim of a power: the same whatever the points are
+    uint32_t aimDice(int power) const { return roll(power, 951); }
+    void resolve(int matter, int answer);                       // it has decided; -1: left as it is
+    struct Word { int8_t who = -1; int16_t question = -1, points = 0; int32_t until = -1; };
+    std::vector<Word> words;                                    // of somebody outside on how it takes a crisis: in the place of the dice
+    void advise(int power, int question, int points, int days);
+    struct Firmness { int sum = 0, dice = 0; };                 // as it stands today without either, and the throw that holds where nobody has given his word
+    Firmness firmness(int power, int question) const;
+    std::vector<std::pair<int, int>> courses(int power) const;  // the long aims open to it, history's first as -1, and the tenths of points of each; empty: nothing to choose
+    bool keeps(int power) const;                                // one of them is Path::kept
+    void sets(int power, int path);                             // -1: history's
     bool keepsTo = false;                                       // governments led by the computer keep to history's path, for measuring. Not saved
     int course(int p) const { return course_[p]; }              // the path a government led by the computer has chosen, -1: history's
     std::string said(const Fact& f, int p, bool no) const;      // a condition in words
@@ -681,6 +702,8 @@ private:
     int32_t signed_[kPowers] = {};              // the day of the last agreement it signed over a claim of its own, until it breaks it
     int32_t atWar_[kPowers] = {}, pled_[kPowers] = {};          // the day its war began, -1; it does not ask again before this day
     struct Boost { int8_t power = 0; int16_t percent = 0; int32_t until = 0; };
+    void councils();
+    int takes(int power, int question, int dice) const;
     void matters();                                             // asks the next one, or takes silence for an answer
     std::vector<int> joinsAgainst(const Row& a) const;          // a state joins a war (Row::Join): whom it has against it today
     bool stillJoins(const Row& a) const;                        // and whether it does so at all, on the day for which it was prepared

@@ -12,6 +12,7 @@
 #include <csignal>
 #include <deque>
 #include <mutex>
+#include <set>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -271,6 +272,8 @@ public:
         done_.erase(ticket);
         return r;
     }
+    bool ready(uint64_t ticket) const override { const std::lock_guard<std::mutex> l(m_); return done_.count(ticket); }
+    void drop(uint64_t ticket) override { const std::lock_guard<std::mutex> l(m_); if (std::erase_if(open_, [&](auto& o) { return o.first == ticket; }) || done_.erase(ticket)) return; unwanted_.insert(ticket); }
     std::string status() const override { const std::lock_guard<std::mutex> l(m_); return why_.empty() ? "answers at " + s_.address : why_; }
 private:
     Service s_;
@@ -279,6 +282,7 @@ private:
     std::condition_variable asked_, told_;
     std::deque<std::pair<uint64_t, Request>> open_;
     std::map<uint64_t, Reply> done_;
+    std::set<uint64_t> unwanted_;                   // under way, and dropped
     std::vector<std::thread> hands_;
     std::string why_ = "not asked yet";
     pid_t child_ = -1;
@@ -327,7 +331,7 @@ private:
                     if (!why.empty()) again_ = Clock::now() + std::chrono::seconds(3);
                 }
             }
-            { const std::lock_guard<std::mutex> l(m_); done_[q.first] = std::move(r); }
+            { const std::lock_guard<std::mutex> l(m_); if (!unwanted_.erase(q.first)) done_[q.first] = std::move(r); }
             told_.notify_all();
         }
     }

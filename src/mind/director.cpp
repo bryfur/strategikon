@@ -43,7 +43,7 @@ void Director::enlist(Actor a) {
     actors_.push_back(std::move(a));
 }
 void Director::dismiss(int actor) {
-    if (const auto d = desks_.find(actor); d != desks_.end()) { for (auto& r : d->second.rounds) model_->take(r.ticket); desks_.erase(d); }
+    if (const auto d = desks_.find(actor); d != desks_.end()) { for (auto& r : d->second.rounds) if (!r.told) model_->drop(r.ticket); desks_.erase(d); }
     std::erase_if(actors_, [&](auto& a) { return a.id == actor; });
 }
 void Director::wake(int actor, int mode, uint64_t subject, float urgency) {
@@ -64,10 +64,11 @@ void Director::tick(Tick now) {
         std::vector<Round> due;
         if (const auto d = desks_.find(a.id); d != desks_.end()) {
             auto& r = d->second.rounds;
-            const auto k = std::stable_partition(r.begin(), r.end(), [&](auto& x) { return x.due > now; });
+            auto waits = [&](const Round& x) { return x.due > now || (settings.late >= 0 && !x.told && now < x.due + settings.late && !model_->ready(x.ticket)); };
+            const auto k = std::stable_partition(r.begin(), r.end(), waits);
             due.assign(std::make_move_iterator(k), std::make_move_iterator(r.end())), r.erase(k, r.end());
         }
-        for (auto& r : due) if (const auto d = desks_.find(a.id); d != desks_.end()) settle(a, d->second, std::move(r)); else model_->take(r.ticket);
+        for (auto& r : due) if (const auto d = desks_.find(a.id); d != desks_.end()) settle(a, d->second, std::move(r)); else if (!r.told) model_->drop(r.ticket);
     }
     if (now % std::max<Tick>(1, settings.every)) return;
     for (auto& a : all) if (const auto d = desks_.find(a.id); d != desks_.end()) open(a, d->second);
@@ -103,7 +104,10 @@ int Director::choose(const Actor& a, const Open& q, const std::vector<float>& od
 }
 
 void Director::settle(const Actor& a, Desk& d, Round r) {
-    Reply reply = model_->take(r.ticket);
+    Reply reply;
+    if (r.told) reply = std::move(r.reply);
+    else if (settings.late >= 0 && !model_->ready(r.ticket)) model_->drop(r.ticket), reply.fault = "no answer in time";
+    else reply = model_->take(r.ticket);
     std::size_t at = 0;
     for (std::size_t i = 0; i < r.open.size(); ++i) {
         Open& q = r.open[i];
@@ -264,12 +268,16 @@ template <class A> void Director::visit(A& a) {
         pairs(d.served, [&](int32_t& m, Tick& t) { a.number(m), a.number(t); });
         a.list(d.recent, [&](Memory& m) { a.number(m.tick), a.number(m.mode), a.text(m.text); if (m.mode < 0 || std::size_t(m.mode) >= modes_.size()) a.ok = false, m.mode = 0; });
         a.list(d.follow, open);
-        a.list(d.rounds, [&](Round& r) { a.number(r.ticket), a.number(r.asked), a.number(r.due), facts(r.state), a.list(r.open, open); });
+        a.list(d.rounds, [&](Round& r) {
+            a.number(r.ticket), a.number(r.asked), a.number(r.due), facts(r.state), a.list(r.open, open), a.number(r.told);
+            if (r.told) a.list(r.reply.odds, [&](std::vector<float>& l) { a.list(l, [&](float& x) { a.number(x); }); }), a.number(r.reply.ms), a.text(r.reply.fault);
+        });
     });
 }
-std::vector<uint8_t> Director::save() const {
+std::vector<uint8_t> Director::save(bool wait) {
+    if (wait) for (auto& [id, d] : desks_) for (auto& r : d.rounds) if (!r.told) r.reply = model_->take(r.ticket), r.told = true;
     strategikon::archive::Writer w;
-    const_cast<Director*>(this)->visit(w);
+    visit(w);
     return w.out;
 }
 bool Director::load(const std::vector<uint8_t>& bytes) {
@@ -279,10 +287,10 @@ bool Director::load(const std::vector<uint8_t>& bytes) {
     d.visit(r);
     if (!r.ok || r.p != r.end || d.desks_.size() != actors_.size()) return false;
     for (auto& a : actors_) if (!d.desks_.count(a.id)) return false;
-    for (auto& [id, k] : desks_) for (auto& x : k.rounds) model_->take(x.ticket);
+    for (auto& [id, k] : desks_) for (auto& x : k.rounds) if (!x.told) model_->drop(x.ticket);
     const uint64_t first = std::max(ticket_, d.ticket_);
     desks_ = std::move(d.desks_), serial_ = d.serial_, now_ = d.now_, ticket_ = first, journal_.clear();
-    for (auto& a : actors_) for (auto& x : desks_[a.id].rounds) x.ticket = ++ticket_, put(a, x);
+    for (auto& a : actors_) for (auto& x : desks_[a.id].rounds) if (x.ticket = ++ticket_; !x.told) put(a, x);
     return true;
 }
 }  // namespace mind

@@ -85,6 +85,8 @@ public:
     virtual ~Model() = default;
     virtual void submit(uint64_t ticket, Request) = 0;      // returns at once
     virtual Reply take(uint64_t ticket) = 0;                // waits for it
+    virtual bool ready(uint64_t) const { return true; }     // it would not wait
+    virtual void drop(uint64_t ticket) { take(ticket); }    // nobody wants that answer any more
     virtual std::string status() const = 0;
 };
 // Nobody: it has no answer, and the highest prior decides, as wherever a model has none.
@@ -112,6 +114,8 @@ struct Actor { int id = 0; std::string name, role = {}, character = {}; };      
 struct Settings {
     int budget = 8;                                 // questions to one actor in one round
     Tick latency = 1, every = 1;                    // ticks until an answer holds, at least one; ticks between rounds
+    Tick late = -1;                                 // an answer that is not there by then is waited for, and the game stands still: so it goes the same way on a slow machine. From 0 on
+                                                    // the game goes on, and after so many ticks more the priors decide
     int recall = 8;                                 // orders it is reminded of
     float variety = 0;                              // 0: always the likeliest option; 1: by their odds
     uint64_t seed = 1;                              // of variety
@@ -147,14 +151,15 @@ public:
     const std::string& modeName(int mode) const { return names_[std::size_t(mode)]; }
     Model& model() const { return *model_; }
     std::function<void(const Entry&)> heard;        // each decision as it is carried out
-    // What it has asked, remembers and waits for. The same modes and actors have to be there when it is loaded; open questions are put again.
-    std::vector<uint8_t> save() const;
+    // What it has asked, remembers and waits for. The same modes and actors have to be there when it is loaded. It waits for the answers that are under way and writes them down,
+    // so that whoever reads the file goes on the same way, with another model or with none. wait false: they are put again there.
+    std::vector<uint8_t> save(bool wait = true);
     bool load(const std::vector<uint8_t>& bytes);
 
 private:
     struct Key { int32_t mode = 0; uint64_t subject = 0; auto operator<=>(const Key&) const = default; };
     struct Open { Key key; Decision decision; int depth = 0; };
-    struct Round { uint64_t ticket = 0; Tick asked = 0, due = 0; std::vector<Fact> state; std::vector<Open> open; };
+    struct Round { uint64_t ticket = 0; Tick asked = 0, due = 0; std::vector<Fact> state; std::vector<Open> open; bool told = false; Reply reply; };       // told: the answer has been taken already
     struct Memory { Tick tick = 0; int32_t mode = 0; std::string text; };
     struct Desk {
         std::map<Key, Tick> next;                   // when a matter is due again

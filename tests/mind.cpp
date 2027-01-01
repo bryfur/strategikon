@@ -158,7 +158,13 @@ int main() {
         auto cut = bytes;
         cut.resize(cut.size() / 2);
         check(!b.d.load(cut), "half a file is refused");
+        // Somebody else reads it, and answers otherwise: what was under way is as it was answered, and only then his own word counts.
+        Game c(std::make_shared<Priors>(), s);
+        c.w = a.w;
+        check(c.d.load(bytes), "a file is read without a model");
         check(b.d.load(bytes) && b.d.save().size() == bytes.size(), "a file is read");
+        for (; t < 12; ++t) a.d.tick(t), b.d.tick(t), c.d.tick(t);
+        check(a.w.gold == c.w.gold && a.w.forts == c.w.forts, "answers that were given are in the file");
         for (; t < 60; ++t) a.d.tick(t), b.d.tick(t);
         check(a.w.gold == b.w.gold && a.w.forts == b.w.forts && a.w.bought == b.w.bought, "and leads to the same game");
     }
@@ -191,6 +197,26 @@ int main() {
         Director nobody(std::make_shared<Priors>());
         nobody.add(staff), nobody.enlist({1, "Coast"}), staff.told.clear(), nobody.tick(0), nobody.tick(1);
         check(staff.told.empty() && staff.done.size() == n + 1 && nobody.journal().back().odds.empty(), "without a model there is no advice, and the rules' order is given");
+    }
+    {   // A slow model does not stop a game that will not wait: the answer counts when it is there, and after some ticks the priors decide.
+        struct Slow : Scripted {
+            bool there = false;
+            int dropped = 0;
+            using Scripted::Scripted;
+            bool ready(uint64_t) const override { return there; }
+            void drop(uint64_t t) override { ++dropped, Scripted::take(t); }
+        };
+        auto model = std::make_shared<Slow>([](const Request& r) { Reply a; for (auto& q : r.questions) { std::vector<float> o(q.options.size(), 0.1f); o.back() = 0.8f; a.odds.push_back(o); } return a; });
+        Settings s;
+        s.late = 3;
+        Game g(model, s);
+        for (Tick t = 0; t < 3; ++t) g.d.tick(t);
+        check(g.d.journal().empty(), "it is waited for");
+        g.d.tick(4);
+        check(model->dropped == 2 && !g.d.journal().empty() && g.d.journal().back().fault == "no answer in time", "and not for ever");
+        model->there = true;
+        for (Tick t = 5; t < 12; ++t) g.d.tick(t);
+        check(!g.d.journal().back().odds.empty(), "and heard when it has caught up");
     }
     {   // A model that fails leaves the choice to the priors; somebody who is gone is asked no more.
         auto model = std::make_shared<Scripted>([](const Request&) { return Reply{{}, 0, "no connection"}; });
