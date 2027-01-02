@@ -20,6 +20,8 @@ public:
         for (auto& t : crew_) t.join();
     }
 
+    // The others are there from now on, and not when the first work comes: in a browser whoever starts a thread waits for the page.
+    void stand(int threads) { while (int(crew_.size()) < threads - 1) crew_.emplace_back([this] { help(); }); }
     template<class Job> void run(std::size_t count, int threads, Job job) {
         if (!count) return;
         const auto hands = std::min(count, std::size_t(std::max(1, threads))) - 1;

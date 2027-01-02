@@ -1,4 +1,5 @@
 #include "harm.hpp"
+#include <strategikon/aside.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -309,7 +310,7 @@ void Harm::step(double now, const Load& load, bool wait, double budget) {
         if (blocks_.size() > 80) std::erase_if(blocks_, [&](const auto& b) { return b.second.used + 600 < turn_; });
         if (busy_.valid() || wanted_.empty()) break;
         coming_ = wanted_.back(), wanted_.pop_back();
-        busy_ = std::async(std::launch::async, [load, k = coming_] { return sorted(load(uint32_t(k), uint32_t(k >> 32))); });
+        busy_ = strategikon::aside([load, k = coming_] { return sorted(load(uint32_t(k), uint32_t(k >> 32))); });
         if (!wait) break;
     }
     while (spread(now)) {}

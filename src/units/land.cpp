@@ -1,4 +1,5 @@
 #include "land.hpp"
+#include <strategikon/aside.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -225,7 +226,7 @@ void Land::want(map::World& world, double x, double y) {
         if (!fresh) continue;
         drop(now);
         coming_ = k;
-        busy_ = std::async(std::launch::async, [&world, k, l = leftOf(k)] { return read(world, k >> 32, k & 0xffffffff, l, nullptr); });
+        busy_ = strategikon::aside([&world, k, l = leftOf(k)] { return read(world, k >> 32, k & 0xffffffff, l, nullptr); });
         return;
     }
     if (left && (!left->empty() || ruined_)) for (int q = 0; q < 9; ++q) {
@@ -235,7 +236,7 @@ void Land::want(map::World& world, double x, double y) {
         auto l = leftOf(k);
         if (l == it->second->left) continue;
         coming_ = k;
-        busy_ = std::async(std::launch::async, [&world, k, l, old = std::shared_ptr<const Tile>(it->second)] { return read(world, k >> 32, k & 0xffffffff, l, old); });
+        busy_ = strategikon::aside([&world, k, l, old = std::shared_ptr<const Tile>(it->second)] { return read(world, k >> 32, k & 0xffffffff, l, old); });
         return;
     }
 }

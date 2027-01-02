@@ -1,4 +1,5 @@
 #include "bridges.hpp"
+#include <strategikon/aside.hpp>
 #include "map/parts.hpp"
 #include <algorithm>
 #include <cmath>
@@ -76,7 +77,7 @@ void Bridges::prepare(double x, double y, double dist) {
     // The works change with the day and with bombs, in the thread that draws: the builder gets those near as they are now.
     std::vector<map::Work> works;
     for (auto& w : world_->works) if (std::hypot(w.x - x, w.y - y) <= reach * 1.2) works.push_back(w);
-    busy_ = std::async(std::launch::async, [world = world_, made = made, works = std::move(works), x, y, reach] {
+    busy_ = strategikon::aside([world = world_, made = made, works = std::move(works), x, y, reach] {
         Built b;
         b.x = x, b.y = y, b.reach = reach, b.changes = world->bridgeChanges(), b.plots = world->plotChanges();
         auto all = world->bridges(x - reach, y - reach, x + reach, y + reach, reach > 7000 ? 25 : reach > 4000 ? 10 : 0);
