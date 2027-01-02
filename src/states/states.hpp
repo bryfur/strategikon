@@ -217,6 +217,7 @@ struct Data {
     size_t beyond = 0;                                          // the powers from `first` to before this one lie beyond the chart
     bool far(int power) const { return size_t(power) >= first && size_t(power) < beyond; }
     std::vector<size_t> asked;                                  // all but the open attacks, in order
+    std::vector<std::pair<int, int>> apart;                     // whose war on whom was waged with crimes: as Matter::kept, nobody from outside has a word in how its staff wages it
     bool attack(int question) const { return questions[size_t(question)].form == Question::Attack; }
     int on(int power) const { return size_t(power) < first ? int(table) + power : kOn + power; }
     bool room() const { return own() < kHalf; }

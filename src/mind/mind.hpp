@@ -67,10 +67,10 @@ class Mode {
 public:
     virtual ~Mode() = default;
     virtual std::string name() const = 0;           // "combat"
-    virtual void brief(int actor, Briefing&) const {}                          // what this area adds to every question, also those of other modes
+    virtual void brief(int /*actor*/, Briefing&) const {}                          // what this area adds to every question, also those of other modes
     virtual void survey(int actor, std::vector<Matter>&) const = 0;            // cheap: it is asked every tick
     virtual void frame(int actor, uint64_t subject, Decision&) const = 0;      // only for matters whose turn has come
-    virtual void refine(int actor, const Action&, Decision&) const {}          // after an option with `further`: where, how much
+    virtual void refine(int /*actor*/, const Action&, Decision&) const {}          // after an option with `further`: where, how much
     virtual Outcome apply(int actor, const Action&) = 0;                       // checks again: other orders of the same tick went before it
     // For a game whose rules decide by themselves, at their own time: the answer is advice, the mode writes it down for them and returns true, and nothing is applied. odds is never empty.
     virtual bool advise(int actor, uint64_t subject, const Decision&, const std::vector<float>& odds) { return (void)actor, (void)subject, (void)odds, false; }
