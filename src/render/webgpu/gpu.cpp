@@ -414,7 +414,8 @@ std::shared_ptr<int> Gpu::Impl::answer(bool& full) {
 int Gpu::there(const Buffer& b) const { return !b.handle ? 0 : of(b).fate ? *of(b).fate : 1; }
 int Gpu::there(const Image& m) const { return !m.handle ? 0 : of(m).fate ? *of(m).fate : 1; }
 
-Buffer Gpu::buffer(uint64_t size) {
+void Gpu::none(const char* what) { fail(what); }
+Buffer Gpu::buffer(uint64_t size, bool) {
     wgpu::BufferDescriptor d;
     d.size = (std::max<uint64_t>(size, 16) + 3) / 4 * 4, d.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
     if (!frame) return {new WBuffer{i_->device.CreateBuffer(&d), nullptr}, size};

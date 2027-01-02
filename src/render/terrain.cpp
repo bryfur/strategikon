@@ -190,7 +190,8 @@ void Terrain::sheet(World& world) {
     const int chart = world.chart;
     Sheet& s = sheets_[chart];
     const uint32_t side = std::max(1u, world.landSide);
-    s.owners = gpu_->image({.width = world.ownerSide, .height = world.ownerSide, .format = Format::R8U}), s.lands = gpu_->image({.width = side, .height = side, .format = Format::RG8U}), s.countries = gpu_->buffer(256 * 16);
+    const bool may = chart != chart_;                           // turn() looks; the chart one begins with has to be there
+    s.owners = gpu_->image({.width = world.ownerSide, .height = world.ownerSide, .format = Format::R8U, .may = may}), s.lands = gpu_->image({.width = side, .height = side, .format = Format::RG8U, .may = may}), s.countries = gpu_->buffer(256 * 16);
     s.set = gpu_->textures({&heights_, &covers_, &lines_, &s.owners, &noise_, &shadow_, &marks_, &s.lands, &skies_, &digs_, &soils_});       // as in shaders/land.glsl
     s.seen = world.ownerChanges(), s.old = {0, 0, world.ownerSide, world.ownerSide};
     tables();
@@ -247,7 +248,7 @@ void Terrain::turn(double x) {
     const int room = !there || !sheets_[chart].set ? 0 : std::min(gpu_->there(sheets_[chart].owners), gpu_->there(sheets_[chart].lands));
     if (room < 0) {                                     // the card has none for them: what nobody sees just now goes, and then once more. So long the globe stands there
         unsheet(chart), until_ = now_ + 2, printf("The card has no room for the tables of chart %d: once more in a moment\n", chart);
-        if (models_) models_->rest();
+        if (models_) models_->rest(true);
     }
     // Its tables are on their way to the card, or the driver is still at its shaders: the globe alone is there so long, and nobody waits.
     late_ = there && chart != chart_ && (room <= 0 || !lay(*worlds_[chart], kLay) || (chart && farGround_.valid() && farGround_.wait_for(std::chrono::seconds(0)) != std::future_status::ready));

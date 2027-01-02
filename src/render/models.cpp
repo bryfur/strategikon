@@ -95,7 +95,7 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     if (farV_ > gpu.mostBytes / sizeof(Pack::Vertex)) return no("this graphics card cannot take that many vertices in one buffer");
     const uint64_t slots = std::min<uint64_t>(pack_.chunks.size() - 1, most > farV_ ? (most - farV_) / slotV_ : 0);
     slots_ = slots, most_[0] = room_, most_[1] = uint32_t(slots);
-    if (pack_.far()) drop(); else claim(true);
+    if (pack_.far()) drop(); else for (last_ = until_ = 0; !roomy() && last_ >= until_;) {}        // here the card answers at once: for all of it, for half, or the simple shapes stand there for a while
     poses_ = gpu.buffer(std::max<uint64_t>((pack_.size(Pack::Poses) + 3) / 4 * 4 + pack_.joints.size() * 16, 16));      // the joints stand behind the poses
     frames_ = 0;
     chunkOf_.clear();
@@ -140,9 +140,9 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
 // One after the other, each when the card has made the one before: all in one picture held that up for a quarter of a second.
 bool Models::claim(bool once) {
     for (; claimed_ < 4; ++claimed_) {
-        if (const int k = claimed_; k < 2) { Image& i = k ? surface_ : base_; gpu_->destroy(i), i = gpu_->image({.width = side_, .height = side_, .layers = room_, .mips = mips_, .format = k ? Format::Bc7 : Format::Bc7S, .array = true}); }
-        else if (k == 2) gpu_->destroy(vertices_), vertices_ = gpu_->buffer(std::max<uint64_t>((farV_ + slots_ * slotV_) * sizeof(Pack::Vertex), 16));
-        else gpu_->destroy(indices_), indices_ = gpu_->buffer(std::max<uint64_t>((farI_ + slots_ * slotI_) * 2, 16));
+        if (const int k = claimed_; k < 2) { Image& i = k ? surface_ : base_; gpu_->destroy(i), i = gpu_->image({.width = side_, .height = side_, .layers = room_, .mips = mips_, .format = k ? Format::Bc7 : Format::Bc7S, .array = true, .may = true}); }
+        else if (k == 2) gpu_->destroy(vertices_), vertices_ = gpu_->buffer(std::max<uint64_t>((farV_ + slots_ * slotV_) * sizeof(Pack::Vertex), 16), true);
+        else gpu_->destroy(indices_), indices_ = gpu_->buffer(std::max<uint64_t>((farI_ + slots_ * slotI_) * 2, 16), true);
         if (!once) return ++claimed_, false;
     }
     if (claimed_ == 4) {
@@ -159,10 +159,11 @@ void Models::drop() {
     for (size_t i = 0; i < shown_.size(); ++i) shown_[i].page = none(pack_.levels[i].page);
     if (levels_) gpu_->write(levels_, 0, shown_.data(), shown_.size() * sizeof(Pack::Level));
 }
-void Models::rest() {
-    if (!gpu_ || !claimed_ || !pack_.far()) return;
+void Models::rest(bool must) {
+    if (!gpu_ || !claimed_ || !(must || pack_.far())) return;
     std::lock_guard l(mutex_);
     drop();
+    if (must) until_ = last_ + 20;
 }
 // Room for them, or for half as many of what was refused; if the card has none even for a few, the simple shapes stand there for a while.
 bool Models::roomy() {
@@ -207,7 +208,6 @@ uint32_t Models::level(const Pack::Model& m, uint32_t l, float pixels, int32_t& 
 }
 
 void Models::fetch(bool first) {
-    const bool far = pack_.far();
     bool damaged = false;
     for (;;) {
         Page p{};
@@ -216,11 +216,11 @@ void Models::fetch(bool first) {
         bool shapes = false;
         // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or the game expects it (expect()).
         // Then before the globe's fine pictures, the weather and any texture. They stay with us as they came, packed: see rest().
-        const auto lacks = [&] { return far && first && !damaged && wanted_ && !shaped_ && raw_.empty(); };
+        const auto lacks = [&] { return first && !damaged && wanted_ && !shaped_ && raw_.empty(); };
         {
             std::unique_lock l(mutex_);
             // Few wait here unpacked: they are large.
-            wake_.wait(l, [&] { return stop_ || lacks() || (shaped_ && near_.size() < 4 && !pieces_.next.empty()) || ((shaped_ || !far) && come_.size() < 2 && !textures_.next.empty()); });
+            wake_.wait(l, [&] { return stop_ || lacks() || (shaped_ && near_.size() < 4 && !pieces_.next.empty()) || (shaped_ && come_.size() < 2 && !textures_.next.empty()); });
             if (stop_) return;
             p.turn = n.turn = turn_;
             if (lacks()) shapes = true;

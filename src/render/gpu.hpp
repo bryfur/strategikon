@@ -4,6 +4,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -34,6 +35,7 @@ struct ImageInfo {
     int samples = 1;
     bool array = false;                 // a texture...Array in the shader, whatever the number of layers
     bool target = false;                // drawn into
+    bool may = false;                   // whoever makes it can do without: there() says whether the card had room. For all else the program ends then
 };
 struct Part { uint32_t layer = 0, mip = 0, x = 0, y = 0, width = 0, height = 0; };                 // of an image
 
@@ -91,7 +93,7 @@ public:
     double gpuMs = 0;
 
     // Making things: any time after init(). Destroying: any time too, it waits until no frame uses them.
-    Buffer buffer(uint64_t size);
+    Buffer buffer(uint64_t size, bool may = false);     // may: as ImageInfo's
     Image image(const ImageInfo& i);
     Textures textures(std::initializer_list<const Image*> images);      // binding 0, 1, ... of a set
     Pipeline pipeline(const PipelineInfo& p);
@@ -100,9 +102,13 @@ public:
     void remember(const std::string& file);
     void keep();
     // Whether the card had room for it. A browser says so some pictures later: 0 until then, -1 if it was refused; whatever is drawn with such a thing is not shown. Who makes something
-    // great while one plays asks before he uses it, and lets go of something else if need be. Without a browser the program ends where there is no room, so it is 1.
+    // great while one plays asks before he uses it, and lets go of something else if need be. Without a browser the answer is there at once, and is 1 for all that was not made with `may`:
+    // without that the program has ended. What was refused can be written to and destroyed like the rest, and must not be drawn with.
     int there(const Buffer& b) const;
     int there(const Image& i) const;
+    [[noreturn]] static void none(const char* what);    // the card has no memory for something without which there is no picture
+    // Before the program ends itself for something of the card's: why, and whether it is the card's memory. Has the game words of its own for that, we show none.
+    static inline std::function<void(const std::string& why, bool memory)> ends;
     void destroy(Buffer& b);
     void destroy(Image& i);
     void destroy(Textures& t);
@@ -140,7 +146,9 @@ public:
     uint64_t frame = 0;
     std::string name;
     bool small = false;                                 // no graphics card of its own: spare it
-    bool spare = false;                                 // its memory has not been enough before: half the places for tiles, and all as for a small one
+    bool spare = false;                                 // its memory has not been enough before, or it says that too little is left: half the places for tiles, and all as for a small one
+    bool tight = false;                                 // the last reserve is spent: whoever holds something the picture can do without lets go of it, and says so here (false)
+    uint64_t left = 0;                                  // so many bytes the card had left for us when we began; 0: it does not say
     uint32_t mostLayers = 256;                          // in an image
     uint64_t mostBytes = 1ull << 27;                    // in a buffer that shaders read
     bool aside = false;                                 // pipeline() may be called by another thread than the one that draws

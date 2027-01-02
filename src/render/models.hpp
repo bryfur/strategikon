@@ -46,7 +46,7 @@ public:
     const Pack& pack() const { return pack_; }
     bool here();                                        // the shapes are on the graphics card; else it is noted that they are wanted
     void expect() { if (!shaped_ && !wanted_ && last_ >= until_) { std::lock_guard l(mutex_); wanted_ = true; } }         // somebody is on his way down to where they are seen: every frame, if need be
-    void rest();                                        // nobody is near enough to see any: in a browser the card gets its memory back until expect()
+    void rest(bool must = false);                       // nobody is near enough to see any: in a browser the card gets its memory back until expect(). must: everywhere, for it has no room for something that is needed more
     bool awaited() const { return wanted_ && !shaped_; }      // the picture had models in it, and their shapes have not come yet: from a server
     bool settled() const { return missing_ == 0; }     // nothing in the last picture lacked its textures, or its shape
     int find(std::string_view name) const { return pack_.find(name); }

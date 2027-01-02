@@ -63,8 +63,8 @@ void Bridges::prepare(double x, double y, double dist) {
         here_ = false;
         if (const size_t t = now_.things.size() * sizeof(map::Thing), v = now_.vertices.size() * sizeof(ShapeVertex); v) {
             // Made anew only for more than has ever been there, and then with room to spare.
-            if (!things_ || things_.size < t || gpu_->there(things_) < 0) gpu_->destroy(things_), things_ = gpu_->buffer(std::max<size_t>(t * 3 / 2, 64 << 10));
-            if (!vertices_ || vertices_.size < v || gpu_->there(vertices_) < 0) gpu_->destroy(vertices_), vertices_ = gpu_->buffer(std::max<size_t>(v * 3 / 2, 1 << 20));
+            if (!things_ || things_.size < t || gpu_->there(things_) < 0) gpu_->destroy(things_), things_ = gpu_->buffer(std::max<size_t>(t * 3 / 2, 64 << 10), true);
+            if (!vertices_ || vertices_.size < v || gpu_->there(vertices_) < 0) gpu_->destroy(vertices_), vertices_ = gpu_->buffer(std::max<size_t>(v * 3 / 2, 1 << 20), true);
             here_ = true;
             gpu_->write(things_, 0, now_.things.data(), t), gpu_->write(vertices_, 0, now_.vertices.data(), v);
         }

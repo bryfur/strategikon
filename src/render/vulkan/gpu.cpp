@@ -1,5 +1,6 @@
 // The graphics card through Vulkan 1.3. Everything uses the general layout, so barriers are few and plain: one before copies,
 // one after them, one after each pass. Data reaches shaders as whole storage buffers (push descriptors, set 1).
+#include <strategikon/profile.hpp>
 #include "render/gpu.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -20,27 +21,33 @@
 namespace {
 constexpr int kFrames = 2, kStamps = 16;
 constexpr uint32_t kBuffers = 8;                        // storage buffers a pipeline may have
-constexpr uint64_t kRing = 24 << 20;
+constexpr uint64_t kRing = 24 << 20, kReserve = 64 << 20;
+// What a game takes of the card's memory at most, measured with tools/release/full of the game; a small card, another one, and for each dot of the screen. With less left for us it begins with half.
+constexpr uint64_t kNeeds = 1700ull << 20, kNeedsLarge = 2250ull << 20, kNeedsDot = 45;
 constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-struct VBuffer { VkBuffer buffer = VK_NULL_HANDLE; VmaAllocation memory = nullptr; uint8_t* map = nullptr; };
-struct VImage { VkImage image = VK_NULL_HANDLE; VmaAllocation memory = nullptr; VkImageView view = VK_NULL_HANDLE; };
+// refused: there was no room, and what is here is the smallest thing of its kind: Gpu::there()
+struct VBuffer { VkBuffer buffer = VK_NULL_HANDLE; VmaAllocation memory = nullptr; uint8_t* map = nullptr; bool refused = false; };
+struct VImage { VkImage image = VK_NULL_HANDLE; VmaAllocation memory = nullptr; VkImageView view = VK_NULL_HANDLE; bool refused = false; };
 struct VTextures { VkDescriptorSet set; uint32_t count; };
 struct VPipeline { VkPipeline pipeline; VkPipelineLayout layout; int buffers; };
 VkBuffer of(const Buffer& b) { return static_cast<VBuffer*>(b.handle)->buffer; }
 VImage& of(const Image& i) { return *static_cast<VImage*>(i.handle); }
 
-[[noreturn]] void giveUp(const char* why) {
+bool lacks(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
+[[noreturn]] void giveUp(const char* why, bool memory = false) {
     fprintf(stderr, "%s\n", why);
+    static bool once = false;
+    if (Gpu::ends && !std::exchange(once, true)) Gpu::ends(why, memory);
 #ifdef _WIN32                                           // started by a click there is nobody who reads the line above
-    if (SDL_WasInit(SDL_INIT_VIDEO)) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Strategikon", why, nullptr);
+    if (!Gpu::ends && SDL_WasInit(SDL_INIT_VIDEO)) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Strategikon", why, nullptr);
 #endif
     std::exit(1);
 }
 void check(VkResult r, const char* what) {
     if (r >= 0) return;
     char s[200];
-    snprintf(s, sizeof s, "Vulkan: %s failed (%d)", what, int(r)), giveUp(s);
+    snprintf(s, sizeof s, "Vulkan: %s failed (%d)", what, int(r)), giveUp(s, lacks(r));
 }
 VKAPI_ATTR VkBool32 VKAPI_CALL complain(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* d, void*) {
     static int n = 0;
@@ -112,18 +119,46 @@ struct Gpu::Impl {
     std::map<std::pair<uint32_t, uint32_t>, VkPipelineLayout> layouts;  // by those of sets 2 and 3
     std::vector<std::pair<uint64_t, std::function<void()>>> gone;       // to destroy once this frame is over
 
-    VBuffer make(uint64_t size, VkBufferUsageFlags usage, VmaAllocationCreateFlags flags) {
+    // What the frames that are over no longer need, now: there is no room for something else.
+    void tidy() {
+        uint64_t done = 0;
+        if (timeline && vkGetSemaphoreCounterValue(device, timeline, &done) == VK_SUCCESS) bury(done);
+    }
+    // For the day when nothing is left: small things without which there is no picture still find room in it, until the game has let go of something (Gpu::tight).
+    VBuffer reserve;
+    uint64_t reserved = 0;                              // the frame in which it was last asked for
+    void keepSome(uint64_t frame) {
+        if (reserve.buffer || frame < reserved) return;
+        reserved = frame + 300;
+        VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        c.size = kReserve, c.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        VmaAllocationCreateInfo a{};
+        a.usage = VMA_MEMORY_USAGE_AUTO, a.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+        if (vmaCreateBuffer(vma, &c, &a, &reserve.buffer, &reserve.memory, nullptr)) reserve = {};
+    }
+    bool spend(bool& tight) {
+        if (!reserve.buffer) return false;
+        vmaDestroyBuffer(vma, reserve.buffer, reserve.memory), reserve = {};
+        return tight = true;
+    }
+    bool* tight = nullptr;
+    VBuffer make(uint64_t size, VkBufferUsageFlags usage, VmaAllocationCreateFlags flags, bool may = false) {
         VBuffer b;
         VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         c.size = size, c.usage = usage;
         VmaAllocationCreateInfo a{};
         a.usage = VMA_MEMORY_USAGE_AUTO, a.flags = flags ? flags | VMA_ALLOCATION_CREATE_MAPPED_BIT : 0;
         VmaAllocationInfo info;
-        check(vmaCreateBuffer(vma, &c, &a, &b.buffer, &b.memory, &info), "buffer");
+        VkResult r = vmaCreateBuffer(vma, &c, &a, &b.buffer, &b.memory, &info);
+        if (lacks(r)) tidy(), r = vmaCreateBuffer(vma, &c, &a, &b.buffer, &b.memory, &info);
+        if (lacks(r) && !may && spend(*tight)) r = vmaCreateBuffer(vma, &c, &a, &b.buffer, &b.memory, &info);
+        if (lacks(r) && may) b.refused = true, c.size = 256, r = vmaCreateBuffer(vma, &c, &a, &b.buffer, &b.memory, &info);
+        if (r < 0) fprintf(stderr, "a buffer of %.1f MB\n", double(size) / 1048576);
+        check(r, "buffer");
         b.map = static_cast<uint8_t*>(info.pMappedData);
         return b;
     }
-    VBuffer staging(uint64_t size) { return make(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT); }
+    VBuffer staging(uint64_t size, bool may = false) { return make(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, may); }
     void barrier(VkPipelineStageFlags2 a, VkAccessFlags2 aa, VkPipelineStageFlags2 b, VkAccessFlags2 ba) {
         VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, a, aa, b, ba};
         VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -136,7 +171,7 @@ struct Gpu::Impl {
         b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, b.dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT;
         b.oldLayout = keep ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = of(i).image, b.subresourceRange = {aspect(i), 0, i.mips, 0, i.layers};
+        b.image = of(i).image, b.subresourceRange = {aspect(i), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
         VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         d.imageMemoryBarrierCount = 1, d.pImageMemoryBarriers = &b;
         vkCmdPipelineBarrier2(c, &d);
@@ -164,7 +199,9 @@ struct Gpu::Impl {
         for (auto& b : loose) vmaFlushAllocation(vma, b.memory, 0, VK_WHOLE_SIZE);
         VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         s.commandBufferCount = 1, s.pCommandBuffers = &cmd;
-        check(vkQueueSubmit(queue, 1, &s, VK_NULL_HANDLE), "submit");
+        VkResult sent = vkQueueSubmit(queue, 1, &s, VK_NULL_HANDLE);
+        for (int k = 0; k < 50 && lacks(sent); ++k) SDL_Delay(20), sent = vkQueueSubmit(queue, 1, &s, VK_NULL_HANDLE);
+        check(sent, "submit");
         vkQueueWaitIdle(queue);
         vkDestroyCommandPool(device, loosePool, nullptr);
         for (auto& b : loose) vmaDestroyBuffer(vma, b.buffer, b.memory);
@@ -186,7 +223,15 @@ struct Gpu::Impl {
             return;
         }
         if (looseBytes > 256 << 20) flush();
-        if (loose.empty() || looseUsed + bytes > looseSize) looseSize = std::max<uint64_t>(bytes, 32 << 20), looseUsed = 0, looseBytes += looseSize, loose.push_back(staging(looseSize));
+        if (loose.empty() || looseUsed + bytes > looseSize) {
+            looseSize = std::max<uint64_t>(bytes, 32 << 20), looseUsed = 0;
+            VBuffer b = staging(looseSize, true);
+            if (b.refused) {                            // then no more than is needed, and before that what waits is sent off
+                vmaDestroyBuffer(vma, b.buffer, b.memory), flush();
+                b = staging(looseSize = bytes);
+            }
+            looseBytes += looseSize, loose.push_back(b);
+        }
         std::memcpy(loose.back().map + looseUsed, data, bytes);
         from = loose.back().buffer, at = looseUsed, looseUsed = (looseUsed + bytes + 15) / 16 * 16;
     }
@@ -281,6 +326,26 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     if (!i.physical) giveUp("no graphics card with Vulkan 1.3, or an old driver");
     aside = true, name = props.deviceName, small = props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, mostLayers = props.limits.maxImageArrayLayers, mostBytes = props.limits.maxStorageBufferRange;
     i.tick = props.limits.timestampPeriod;
+    // Ask before: what there is left for us. A card of its own has its own memory; one that is part of the processor takes from the machine's as well.
+    {
+        uint32_t m = 0;
+        vkEnumerateDeviceExtensionProperties(i.physical, nullptr, &m, nullptr);
+        std::vector<VkExtensionProperties> has(m);
+        vkEnumerateDeviceExtensionProperties(i.physical, nullptr, &m, has.data());
+        if (std::any_of(has.begin(), has.end(), [](auto& e) { return !std::strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); })) {
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT b{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+            VkPhysicalDeviceMemoryProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &b};
+            vkGetPhysicalDeviceMemoryProperties2(i.physical, &p);
+            for (uint32_t k = 0; k < p.memoryProperties.memoryHeapCount; ++k) {
+                const uint64_t free = b.heapBudget[k] > b.heapUsage[k] ? b.heapBudget[k] - b.heapUsage[k] : 0;
+                if (small) left += free; else if (p.memoryProperties.memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) left = std::max(left, free);
+            }
+        }
+        uint64_t dots = uint64_t(width) * height;
+        if (const SDL_DisplayMode* m = window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : nullptr) dots = uint64_t(double(m->w) * m->h * m->pixel_density * m->pixel_density);
+        spare = std::getenv(STRATEGIKON_ENV "SPARE") || (left && left < (small ? kNeeds : kNeedsLarge) + dots * kNeedsDot);
+        small |= spare;
+    }
 
     float prio = 1;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -307,7 +372,9 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     VmaAllocatorCreateInfo aci{};
     aci.physicalDevice = i.physical, aci.device = i.device, aci.instance = i.instance;
     aci.vulkanApiVersion = VK_API_VERSION_1_3, aci.pVulkanFunctions = &fn;
+    aci.preferredLargeHeapBlockSize = spare ? 64 << 20 : 0;                    // memory is taken in pieces of this; 0: a quarter of a gigabyte, of which much may lie idle
     check(vmaCreateAllocator(&aci, &i.vma), "allocator");
+    i.tight = &tight;
 
     // Samplers, in the order of shaders/common.glsl: nearest, smooth, repeating, comparing, and sharp at low angles.
     VkSamplerCreateInfo sm{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -376,6 +443,7 @@ Gpu::~Gpu() {
     waitIdle();
     keep();
     if (i.cache) vkDestroyPipelineCache(i.device, i.cache, nullptr);
+    if (i.reserve.buffer) vmaDestroyBuffer(i.vma, i.reserve.buffer, i.reserve.memory);
     for (auto& f : i.frames) {
         auto* r = static_cast<VBuffer*>(f.ring.handle);
         vmaDestroyBuffer(i.vma, r->buffer, r->memory), delete r;
@@ -454,7 +522,7 @@ void Gpu::Impl::makeSwapchain(Gpu& g) {
 bool Gpu::begin() {
     Impl& i = *i_;
     Impl::Frame& f = i.frames[frame % kFrames];
-    i.flush();
+    i.flush(), i.keepSome(frame);
     if (f.value) {
         VkSemaphoreWaitInfo w{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
         w.semaphoreCount = 1, w.pSemaphores = &i.timeline, w.pValues = &f.value;
@@ -520,7 +588,9 @@ void Gpu::end() {
     s.waitSemaphoreInfoCount = i.window ? 1 : 0, s.pWaitSemaphoreInfos = &wait;
     s.commandBufferInfoCount = 1, s.pCommandBufferInfos = &c;
     s.signalSemaphoreInfoCount = i.window ? 2 : 1, s.pSignalSemaphoreInfos = signal;
-    check(vkQueueSubmit2(i.queue, 1, &s, VK_NULL_HANDLE), "submit");
+    VkResult sent = vkQueueSubmit2(i.queue, 1, &s, VK_NULL_HANDLE);
+    for (int k = 0; k < 50 && lacks(sent); ++k) SDL_Delay(20), sent = vkQueueSubmit2(i.queue, 1, &s, VK_NULL_HANDLE);       // somebody else may give some back: nothing has been sent yet, so it can be sent once more
+    check(sent, "submit");
     if (i.window) {
         VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         p.waitSemaphoreCount = 1, p.pWaitSemaphores = &i.rendered[i.index];
@@ -545,8 +615,9 @@ void Gpu::stamp(const char* n) {
     if (f.stamps.size() < kStamps) vkCmdWriteTimestamp2(i_->cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queries, uint32_t(f.stamps.size())), f.stamps.push_back(n);
 }
 
-Buffer Gpu::buffer(uint64_t size) {
-    return {new VBuffer(i_->make(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0)), size};
+void Gpu::none(const char* what) { giveUp((std::string("The graphics card has no memory for ") + what).c_str(), true); }
+Buffer Gpu::buffer(uint64_t size, bool may) {
+    return {new VBuffer(i_->make(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, may)), size};
 }
 Image Gpu::image(const ImageInfo& f) {
     Image i{nullptr, f.format, f.width, f.height, f.layers, f.mips};
@@ -562,10 +633,18 @@ Image Gpu::image(const ImageInfo& f) {
     if ((f.format == Format::RGBA8S || f.format == Format::BGRA8S) && f.target) c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;        // for readBack()
     VmaAllocationCreateInfo a{};
     a.usage = VMA_MEMORY_USAGE_AUTO;
-    check(vmaCreateImage(i_->vma, &c, &a, &v->image, &v->memory, nullptr), "image");
+    VkResult r = vmaCreateImage(i_->vma, &c, &a, &v->image, &v->memory, nullptr);
+    if (lacks(r)) i_->tidy(), r = vmaCreateImage(i_->vma, &c, &a, &v->image, &v->memory, nullptr);
+    if (lacks(r) && !f.may && i_->spend(tight)) r = vmaCreateImage(i_->vma, &c, &a, &v->image, &v->memory, nullptr);
+    if (lacks(r) && f.may) {                           // a block of the packed kinds is four by four
+        v->refused = true, c.extent = {4, 4, 1}, c.mipLevels = c.arrayLayers = 1;
+        r = vmaCreateImage(i_->vma, &c, &a, &v->image, &v->memory, nullptr);
+    }
+    if (r < 0) fprintf(stderr, "an image of %u x %u x %u, format %d\n", f.width, f.height, f.layers, int(f.format));
+    check(r, "image");
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = v->image, vc.viewType = f.array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, vc.format = c.format;
-    vc.subresourceRange = {aspect(i), 0, f.mips, 0, f.layers};
+    vc.subresourceRange = {aspect(i), 0, c.mipLevels, 0, c.arrayLayers};
     check(vkCreateImageView(i_->device, &vc, nullptr, &v->view), "view");
     i_->toGeneral(i_->copies(), i);
     return i;
@@ -585,8 +664,8 @@ Textures Gpu::textures(std::initializer_list<const Image*> images) {
     return {t};
 }
 bool Gpu::makeOne() { return false; }
-int Gpu::there(const Buffer&) const { return 1; }
-int Gpu::there(const Image&) const { return 1; }
+int Gpu::there(const Buffer& b) const { return !b.handle ? 0 : static_cast<VBuffer*>(b.handle)->refused ? -1 : 1; }
+int Gpu::there(const Image& m) const { return !m.handle ? 0 : of(m).refused ? -1 : 1; }
 void Gpu::destroy(Buffer& b) {
     if (auto* v = static_cast<VBuffer*>(b.handle)) i_->gone.push_back({frame + 1, [i = i_.get(), v] { vmaDestroyBuffer(i->vma, v->buffer, v->memory), delete v; }});
     b = {};
@@ -611,14 +690,14 @@ void Gpu::waitIdle() {
 }
 
 void Gpu::write(const Buffer& b, uint64_t at, const void* data, uint64_t bytes) {
-    if (!bytes) return;
+    if (!bytes || static_cast<VBuffer*>(b.handle)->refused) return;
     VkBufferCopy r{0, at, bytes};
     VkBuffer from;
     i_->stage(*this, data, bytes, from, r.srcOffset);
     vkCmdCopyBuffer(i_->copies(), from, of(b), 1, &r);
 }
 void Gpu::write(const Image& m, const Part& p, const void* data, uint64_t bytes) {
-    if (!bytes) return;
+    if (!bytes || of(m).refused) return;
     if (bytes != uint64_t(p.width) * p.height * bytesOf(m.format)) { fprintf(stderr, "wrong size of data for an image\n"); std::exit(1); }
     VkBufferImageCopy r{};
     VkBuffer from;
