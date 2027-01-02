@@ -35,10 +35,10 @@ int edge(const Data::Matter& m, int answer) {
 int States::temper(int p) const { return std::clamp(spread(p, 1, 0, 70), -140, 140) * 10 / 70; }
 
 // The questions that lie before its council today.
-std::vector<int> States::sits(int p) const {
+std::vector<int> States::sits(int p, int ahead) const {
     std::vector<int> l;
     if (p < 0 || p == player || last_.side[p].beaten) return l;
-    const int today = last_.day;
+    const int today = last_.day + ahead;
     for (size_t i = 0; i < data->matters.size(); ++i) {
         const auto& m = data->matters[i];
         if (m.power != p || m.letter || m.other || m.kept || settled_[i] || m.from + 91 <= begins_ || today >= m.from + kLast || (player >= 0 && his(m))) continue;

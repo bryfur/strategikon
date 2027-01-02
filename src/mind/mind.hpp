@@ -146,6 +146,7 @@ public:
     void tick(Tick now);                            // carries out what is due, then asks what comes next
     void wake(int actor, int mode, uint64_t subject, float urgency = 10);      // something has happened: at the head of the next round
     std::string intent(int actor, int mode) const;
+    Request draft(int actor, int mode, uint64_t subject, Tick now, Decision& d) const;      // what would be sent about that matter today, and nobody is asked: for whoever writes down lessons. d: the same with its actions and priors. No options: there is nothing to decide
     const std::deque<Entry>& journal() const { return journal_; }
     const std::vector<Actor>& actors() const { return actors_; }
     const std::string& modeName(int mode) const { return names_[std::size_t(mode)]; }
@@ -182,7 +183,8 @@ private:
     void settle(const Actor&, Desk&, Round);
     void open(const Actor&, Desk&);
     void put(const Actor&, const Round&);
-    std::vector<Fact> state(const Actor&, const Desk&) const;
+    Request request(const Actor&, const Round&) const;
+    std::vector<Fact> state(const Actor&, const Desk&, Tick now) const;
     int choose(const Actor&, const Open&, const std::vector<float>& odds, Tick asked, std::size_t place) const;
     double chance(const Actor&, Tick asked, std::size_t place) const;
     void tell(Entry, Decision);

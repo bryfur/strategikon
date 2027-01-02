@@ -148,7 +148,7 @@ void Director::tell(Entry e, Decision d) {
 }
 
 // From what never changes to what changes every tick: a model that keeps what it has read has to read only the end again.
-std::vector<Fact> Director::state(const Actor& a, const Desk& d) const {
+std::vector<Fact> Director::state(const Actor& a, const Desk& d, Tick now) const {
     std::vector<Fact> s;
     if (!a.character.empty()) s.push_back({"character", a.character});
     Briefing b;
@@ -157,7 +157,7 @@ std::vector<Fact> Director::state(const Actor& a, const Desk& d) const {
     put_(Pace::Lasting);
     for (auto& [mode, text] : d.intents) s.push_back({"our aim, " + names_[std::size_t(mode)], text});
     put_(Pace::Slow);
-    s.push_back({"date", date(now_)});
+    s.push_back({"date", date(now)});
     put_(Pace::Quick);
     std::string last;
     for (auto& r : d.recent) last += (last.empty() ? "" : "; ") + date(r.tick) + ", " + names_[std::size_t(r.mode)] + ": " + r.text;
@@ -227,12 +227,23 @@ void Director::open(const Actor& a, Desk& d) {
         }
         for (auto& x : o) x.action.mode = q.key.mode;
     }
-    r.ticket = ++ticket_, r.asked = now_, r.due = now_ + std::max<Tick>(1, settings.latency), r.state = state(a, d);
+    r.ticket = ++ticket_, r.asked = now_, r.due = now_ + std::max<Tick>(1, settings.latency), r.state = state(a, d, now_);
     put(a, r);
     d.rounds.push_back(std::move(r));
 }
 
-void Director::put(const Actor& a, const Round& r) {
+void Director::put(const Actor& a, const Round& r) { model_->submit(r.ticket, request(a, r)); }
+Request Director::draft(int actor, int mode, uint64_t subject, Tick now, Decision& d) const {
+    const auto a = std::find_if(actors_.begin(), actors_.end(), [&](auto& x) { return x.id == actor; });
+    d = {};
+    if (a == actors_.end()) return {};
+    modes_[std::size_t(mode)]->frame(actor, subject, d);
+    if (d.options.empty()) return {};
+    Round r;
+    r.state = state(*a, desks_.at(actor), now), r.open.push_back({{mode, subject}, d, 0});
+    return request(*a, r);
+}
+Request Director::request(const Actor& a, const Round& r) const {
     Request q;
     q.who = a.role.empty() ? a.name : a.role, q.state = r.state;
     for (auto& o : r.open) if (o.decision.options.size() > 1) {
@@ -242,7 +253,7 @@ void Director::put(const Actor& a, const Round& r) {
             q.questions.push_back(std::move(x));
         }
     }
-    model_->submit(r.ticket, std::move(q));
+    return q;
 }
 
 // ---- To a file and back ------------------------------------------------------------------------------------------

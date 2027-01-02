@@ -572,7 +572,7 @@ public:
     static inline int custom = 180;                             // tenths of points that history's answer has before the others: with two others, both as good, it is given in three of four worlds. Ours; out/states --custom
     Bits guided;                                                // powers in whose place somebody outside answers
     int temper(int power) const;                                // what it is like in this world, tenths: 10 as firm as one in six, -10 as soft
-    std::vector<int> sits(int power) const;                     // matters that lie before its council today
+    std::vector<int> sits(int power, int ahead = 0) const;      // matters that lie before its council today, or in so many days if the world stays as it is
     int speaks(int matter, int answer) const;                   // by the rules, tenths of points
     std::vector<std::pair<int, int>> answers(int matter) const; // what it can answer and the points of each; -1: to leave it as it is
     static int thrown(const std::vector<std::pair<int, int>>& table, uint32_t dice);       // one of them, by that throw

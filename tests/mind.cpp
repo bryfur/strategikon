@@ -233,6 +233,20 @@ int main() {
         for (Tick t = 3; t < 20; ++t) g.d.tick(t);
         check(g.w.forts[2][1] == n && g.d.actors().size() == 1, "whoever is dismissed orders nothing");
     }
+    {   // What would be asked is what is asked, and drafting it asks nobody and changes nothing.
+        std::vector<std::string> sent;
+        auto model = std::make_shared<Scripted>([&](const Request& r) { sent.push_back(body(r)); return Reply{{}, 0, "nobody"}; });
+        Settings s;
+        s.budget = 1;
+        Game g(model, s);
+        Decision d;
+        std::vector<std::string> drafts;
+        const Mode* const modes[] = {&g.shop, &g.forts, &g.council};
+        for (std::size_t m = 0; m < 3; ++m) { std::vector<Matter> l; modes[m]->survey(1, l); for (auto& x : l) if (const Request r = g.d.draft(1, int(m), x.subject, 0, d); !r.questions.empty()) drafts.push_back(body(r)); }
+        check(sent.empty() && !drafts.empty(), "a draft asks nobody");
+        g.d.tick(0);
+        check(!sent.empty() && std::find(drafts.begin(), drafts.end(), sent[0]) != drafts.end(), "and is what is asked then");
+    }
     {   // What is sent and what comes back, damaged too.
         Request r{"the \"council\"", {{"gold", "5\n6"}, {"gold", "7"}}, {{"What?", {{"near", "a hill"}}, {{"wait", ""}, {"go", "now"}}}}};
         check(body(r) == "{\"state\":{\"you are\":\"the \\\"council\\\"\",\"gold\":\"5\\n6\",\"gold 2\":\"7\"},\"questions\":{\"q0\":{\"type\":\"choice\",\"instructions\":\"near: a hill\\nWhat?\",\"criteria\":{\"o0\":\"wait\",\"o1\":\"go. now\"}}}}", "a request as JSON");
