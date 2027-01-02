@@ -174,7 +174,7 @@ std::vector<Cause> States::regards(int by, int of) const {
         if (released_[of].has(by)) add(-250, we(of) + " broke " + our(of) + " word to " + us(by));
         else if (given >= kAlly) add(given * 10 - (promised(of, by, -1) < given ? 100 : 0), has + " given " + us(by) + " " + our(of) + " word" + (promised(of, by, -1) < given ? ", but it is worth less since " + we(of) + " let somebody else down" : ""));
         else if (given >= kLoose) add(given * 5, has + " a loose treaty with " + us(by));
-        if (had >= kAlly) add(had * 5, it + " has given " + us(of) + " " + its + " word");
+        if (had >= kAlly && !last_.side[of].beaten) add(had * 5, it + " has given " + us(of) + " " + its + " word");
         bool bound = false;
         for (auto& p : pledges(by)) if (p.to == of && p.size < 0) add(-p.size * 5, it + (by == player ? " has" : " has") + " a pact that forbids acting against " + us(of)), bound = true;
         if (!bound && pact(by, of)) add(50, "there is a pact between " + us(by) + (me ? " and us" : " and " + the(of)) + " not to attack each other");
