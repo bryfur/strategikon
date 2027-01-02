@@ -440,6 +440,22 @@ void Navy::admirals(const Shore& s) {
             if (lane.nation == n) all_(n, false);
             if (best >= 0 && send(s, n, Charge::Convoys, {best}, mid, -1, 28 * 24, -1)) off(n, {best});
         }
+        // Of Shore::still, without an order: where a raider has been seen on a way of his own, a cruiser or a battleship that is a match for it goes with the ships there. It does not look for the raider.
+        if (!unasked[n].empty()) for (auto& lane : book->sealanes) if (lane.nation == n) {
+            const int16_t mid = lane.way.by[lane.way.by.size() / 2];
+            auto on = [&](const Force& f) { return std::find(lane.way.by.begin(), lane.way.by.end(), f.place) != lane.way.by.end(); };
+            auto great = [&](int k) { const Kind q = squadrons[size_t(k)].kind; return q == Kind::Cruiser || q == Kind::Battleship; };
+            double foe = 0;
+            bool there = false;
+            for (auto& f : ocean.forces) if (!f.squadrons.empty()) {
+                if (f.what == Charge::Raid && f.phase == Force::There && s.enemies(n, f.nation) && f.seen.has(n) && squadrons[size_t(f.squadrons[0])].kind != Kind::Submarine && on(f)) foe = std::max(foe, power(f.squadrons));
+                there |= f.nation == n && f.what == Charge::Convoys && f.phase != Force::Back && on(f) && great(f.squadrons[0]);
+            }
+            if (foe <= 0 || there) continue;
+            int best = -1, least = 3500;
+            for (int k : unasked[n]) if (great(k) && power({k}) >= 0.8 * foe) if (const int m = way(n, k, mid); m < least && reach(squadrons[size_t(k)]) > 2 * m + 600) least = m, best = k;
+            if (best >= 0 && send(s, n, Charge::Convoys, {best}, mid, -1, 28 * 24, -1)) off(n, {best});
+        }
     }
 }
 }  // namespace navy

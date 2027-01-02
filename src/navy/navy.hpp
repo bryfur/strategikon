@@ -218,7 +218,7 @@ public:
     int hour = 0;
     uint64_t seed = 1;
     uint8_t player = 0;
-    uint8_t still = 0;                                          // whose ships attack nobody unasked: without an order of his they go with his own merchant ships and troops, and defend and sweep the waters before their harbour, and that is all, but where he has left a fleet to its admiral
+    uint8_t still = 0;                                          // whose ships attack nobody unasked: without an order of his they go with his own merchant ships and troops, the great ones where a raider has been reported near them, and defend and sweep the waters before their harbour, and that is all, but where he has left a fleet to its admiral
     int start = 0;                                              // minute the war began, from its hour 0: the first shots of ships fall then
     int first() const { return start / 60; }
     int firstMinute() const { return start % 60; }
@@ -555,6 +555,10 @@ public:
     Passage_ considerVoyage(const Lift& l, const Shore& s, const Passage_* like = nullptr) const;       // like: one asked just before; the same harbours, the same way and risk
     void risk(const Lift& l, Passage_& r, const Shore& s) const;
     double ruled(uint8_t nation, Point p, const Shore& s) const;
+    // What a landing costs on the way and off the shore, for whoever is told a number that he will see again. way, ships: shares of its steamers that are lost before they are there, and in the end; dead, taken: shares of its men who
+    // drown, and who are picked up by the enemy. Held against forty-two landings that were played (docs/landings.md). risk() is an older and darker guess, and the sums of the staffs rest on that one.
+    struct Toll { double way = 0, ships = 0, dead = 0, taken = 0; };
+    Toll toll(const Lift& l, const Passage_& r, int together, const Shore& s) const;        // together: so many convoys sail for that shore
     std::pair<double, double> masters(uint8_t nation, Point p, const Shore& s) const;       // the same as two numbers: ours, at least 10, and his
     Passage_ orderVoyage(const Lift& l, const Shore& s);
     void aboard(int32_t cargo);                                 // the troops stand at the quay: loading begins
@@ -704,6 +708,7 @@ private:
     static Convoy convoy(int32_t code) { const int v = -code - 2; return {v % 128, v / 256, (v / 128) % 2 == 1}; }
     bool guarded(const Convoy& c, double hours) const;          // is it where escorts go along
     void escorts(const Shore& s);                               // finds some for the convoys that need them
+    void lend(const Shore& s);                                  // of Shore::still: a great ship to go with a convoy near which a raider has been reported
     bool shepherd(const Shore& s, int q);                       // their hour, if they are to keep station on a convoy: false when it goes its own way there
     std::vector<std::vector<int32_t>> needs_;                   // [nation][sea]: the enemy's strength at home there, looked at twice a day
     struct Shared { std::vector<Point> theirs; std::vector<double> mine; int war = -1; };        // of a nation: harbours of its enemies that count; strength of its side by sea; the hour its war began

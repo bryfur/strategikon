@@ -171,6 +171,13 @@ struct Tactics {
             else if (range > far * 0.55) wish = to;
             else if (range < far * 0.25) wish = to + kPi * 0.65;
             else wish = to + kPi * 0.5 * (turn(p.course - to) >= 0 ? 1 : -1);                     // broadside on
+            // Nor does a battle squadron that goes with transports run after a flotilla: it stays between it and them. Off Emden the whole Home Fleet was forty kilometres away when Scharnhorst came.
+            if (!p.away && q.kind <= Kind::Cruiser && q.task.order == Order::Escort && q.task.squadron < -1) {
+                const auto c = n.convoy(q.task.squadron);
+                const Pose m = n.station(c, std::clamp(n.made(c, n.hour + second / 3600.0), 0.0, n.line(c).length), 0);
+                const Point with{int32_t(m.x), int32_t(m.y)};
+                if (apart(p.at, with) > 7000) wish = bearing(p.at, with);
+            }
             // Nobody follows an enemy under the guns of his coast, unless he was sent there.
             if (q.task.order != Order::Strike && q.task.order != Order::Support) for (size_t b = 0; b < works.size(); ++b) if (side[b] != p.side && apart(n.batteries[size_t(works[b])].at, p.at) < reach(n.batteries[size_t(works[b])]) + 2500) wish = bearing(n.batteries[size_t(works[b])].at, p.at);
             p.course += std::clamp(turn(wish - p.course), -1.0, 1.0);

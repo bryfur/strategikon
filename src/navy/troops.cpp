@@ -162,6 +162,56 @@ void Navy::risk(const Lift& l, Passage_& r, const Shore& s) const {
     r.risk = int(std::lround((1 - left) * 1000)), r.men = int(std::lround(men * 1000));
 }
 
+// The form is the rules' own: warships come from the harbours near the way, aircraft strike by day once they know of it, and off the shore it goes on until everybody is on land. The numbers were set by what came of seven landings of
+// October 1939, six times each (docs/landings.md): what an hour beside his harbours costs, the more the stronger he is in that sea; what three days off a shore cost where his fleet has more than four ninths of all ships there; and
+// twice the hits of aircraft that a group of the usual readiness brings, for a group at rest flies with all it has. The same landing may cost half of it or twice as much.
+Navy::Toll Navy::toll(const Lift& l, const Passage_& r, int together, const Shore& s) const {
+    Toll t;
+    if (r.way.size() < 2 || !r.ships) return t;
+    std::vector<Planes> wings;
+    s.bombers(wings);
+    auto near = [&](Point p) {                                  // his ships that are at home within a night of it, the nearer the more of them
+        double v = 0;
+        for (auto& q : squadrons) if (!q.ships.empty() && q.station < 0 && q.home >= 0 && q.kind <= Kind::FastBoat && q.kind != Kind::Submarine && s.enemies(l.nation, q.nation)) { const double d = apart(book->ports[size_t(q.home)].at, p); v += strength(q) * (d < 120e3 ? 1 : std::exp(-(d - 120e3) / 120e3)); }
+        return v;
+    };
+    // A group is over one convoy at a time: the more of them there are, the less each has to bear.
+    const double each = (1 - std::pow(0.75, std::max(1, together))) / (0.25 * std::max(1, together));
+    double known = 0, left = 1, aboard_ = 1;
+    auto hits = [&](Point p, int h) {                           // ships of ten that his aircraft sink in this hour
+        if (dark(p, h * 3600.0)) return 0.0;
+        double v = 0;
+        const double free = 1 - s.cover(l.nation, p);
+        for (auto& g : wings) if (s.enemies(g.nation, l.nation) && apart(g.at, p) < g.reach * 1000.0 && overland(s, g.nation, g.at, p) <= kDeep)
+            known += (1 - known) * 0.04 * 0.7 / 8, v += 0.25 * 0.7 / 8 * (std::min<int>(g.planes, 18) / 3) * (g.dive ? 0.20 : 0.10) * g.quality / 100.0 * free * (l.storm ? 0.35 : 0.6);
+        return 2 * v * each * known / r.ships;
+    };
+    auto lose = [&](double rate, double dead, double taken) { const double part = left * (1 - std::exp(-rate)); left -= part, t.dead += part * aboard_ * dead, t.taken += part * aboard_ * taken; };
+    const auto [mine, theirs] = rules(l.nation, r.way, s);
+    const double stronger = theirs / std::max(1.0, theirs + mine), hourly = 11.4 * kMile;
+    int h = r.sails;
+    double at = 0, next = 0;
+    for (size_t i = 0; i + 1 < r.way.size(); ++i) {
+        const Point a = r.way[i], b = r.way[i + 1];
+        const double d = apart(a, b);
+        for (; next < at + d; next += hourly, ++h) {
+            const double k = (next - at) / std::max(1.0, d);
+            const Point p{int32_t(a.x + (b.x - a.x) * k), int32_t(a.y + (b.y - a.y) * k)};
+            lose(hits(p, h), 1 - kRescued, 0), lose(3.2e-5 * near(p) * (0.5 + 3 * std::max(0.0, stronger - 0.4)), 1 - kRescued, kRescued - kUnderGuns);
+        }
+        at += d;
+    }
+    t.way = 1 - left;
+    if (l.shore) {
+        known = 1;
+        const int stay = std::max(1, r.lands - h);
+        const double guns = 0.65 * std::clamp((stronger - 0.45) / 0.3, 0.0, 1.0) * (1 + near(r.way.back()) / 600) / stay;
+        for (int n = 0; n < stay; ++n, ++h) aboard_ = 1 - double(n) / stay, lose(hits(r.way.back(), h), 1 - kRescued, 0), lose(guns, 1 - kRescued, kRescued - kUnderGuns);
+    }
+    t.ships = 1 - left;
+    return t;
+}
+
 Navy::Passage_ Navy::orderVoyage(const Lift& l, const Shore& s) {
     if (was_ && wasFor_ == hour) was_ = std::make_shared<Navy>(*was_), was_->orderVoyage(l, s);       // also for this hour laid out anew: decide()
     Passage_ r = considerVoyage(l, s);
@@ -340,6 +390,7 @@ void Navy::hit(const Merchant& m, Cause c) {
 }
 
 void Navy::voyaging(const Shore& s) {
+    std::vector<int32_t> flown;                                 // groups that have struck in this hour: nobody is over two convoys at once, as each of four divisions off one beach had the whole air force to itself until 1 January 2027
     for (size_t k = 0; k < voyages.size(); ++k) {
         {
             const Voyage& o = voyages[k];
@@ -370,6 +421,8 @@ void Navy::voyaging(const Shore& s) {
         }
         if (!night && v.leg != Voyage::Gathering && !ships_.empty()) for (auto& g : s.planes) {
             if (g.planes < 4 || !s.enemies(g.nation, v.what.nation) || apart(g.at, here) > g.reach * 1000.0 || !v.seen.has(g.nation) || sight(here, hour) < 6000 || chance(g.group, 151, v.id) > 0.25f || overland(s, g.nation, g.at, here) > kDeep) continue;
+            if (std::find(flown.begin(), flown.end(), g.group) != flown.end()) continue;
+            flown.push_back(g.group);
             for (int n = 0; n < std::min<int>(g.planes, 18) / 3; ++n) {
                 const Merchant& m = ships_[size_t(chance(g.group, 152, n) * float(ships_.size())) % ships_.size()];
                 if (!(v.sunk >> (m.number % 64) & 1) && chance(g.group, 153, n) < (g.dive ? 0.20f : 0.10f) * float(g.quality) / 100 * float(shield)) sink(m, g.nation, Cause::Bombs, 400 + n * 60, "aircraft");

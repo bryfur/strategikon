@@ -362,6 +362,13 @@ void Navy::watch(const Shore& s, int k, int hull, int engine) {
     Squadron& q = squadrons[size_t(k)];
     const Port& home = book->ports[size_t(q.home)];
     const Point mouth = home.lane.empty() ? home.at : home.lane.front(), here = q.port >= 0 ? book->ports[size_t(q.port)].at : along(q, q.gone);
+    // Beside his own troops on an open shore they stay until everybody is on land.
+    if (q.sea() && q.kind != Kind::Submarine) for (auto& v : voyages) if (v.what.nation == q.nation && v.leg == Voyage::Landing && v.what.shore && !v.home && apart(here, v.what.to) < 80000) if (const int w = book->water.nearest(v.what.to, 8); w >= 0) {
+        Task t;
+        t.order = Order::Patrol, t.at = book->water.middle(w), t.reach = 8000;
+        if (q.task.order != t.order || apart(q.task.at, t.at) > 6000) set(k, t, Why::Land, 0);
+        return;
+    }
     int asw = 0;
     for (int i : q.ships) if (ships[size_t(i)].fit()) asw += book->classes[size_t(ships[size_t(i)].type)].asw;
     const bool small = q.kind == Kind::Destroyer || q.kind == Kind::Escort || q.kind == Kind::TorpedoBoat, fights = q.kind == Kind::Destroyer || q.kind == Kind::TorpedoBoat || q.kind == Kind::FastBoat || q.kind == Kind::Cruiser;
@@ -532,11 +539,18 @@ bool Navy::serve(const Shore& s, int k, const Fleet& f, int hull, int engine, bo
             for (auto& n : s.needs) if (s.allied(me, n.nation) && o.where.has(n.at, 40000) && (!need || n.worth > need->worth)) need = &n;
             if (need) return go(Order::Support, need->at, 0, Why::Land);
         }
-        if (best && best->leg == Voyage::Sailing && major(q.kind) && q.kind != Kind::Destroyer) {
+        // The great ships sail with the transports: escorts() tells them off two days before. Who is at sea already goes to where it can first meet them. Until 1 January 2027 they left Scapa Flow when the troops left London, for a point
+        // eight hours ahead of these, and off Emden nobody stood between twenty-four steamers and the German fleet.
+        if (best && out && best->leg == Voyage::Sailing && major(q.kind) && q.kind != Kind::Destroyer) {
             const Convoy v{kTroops, best->id, false};
-            const Pose p = station(v, std::clamp(made(v, hour + 8), 0.0, best->line.length), 0);
-            const Point at{int32_t(p.x), int32_t(p.y)};
-            if (book->water.open(at)) return go(Order::Patrol, at, 15000, Why::Land);
+            const double fast = std::max(8, knots(q, false)) * kMile * 0.85;
+            for (int h = 2; h <= 48; h += 2) {
+                const Pose p = station(v, std::clamp(made(v, hour + h), 0.0, best->line.length), 0);
+                const Point at{int32_t(p.x), int32_t(p.y)};
+                if (apart(here, at) * 1.15 > h * fast && h < 48) continue;
+                if (book->water.open(at)) return go(Order::Patrol, at, 15000, Why::Land);
+                break;
+            }
         }
         return stay(Why::Land);                                 // with steam up; those who escort are sent by escorts()
     }

@@ -302,7 +302,7 @@ void Navy::escorts(const Shore& s) {
     // Finds one more squadron for a convoy that needs it: ours, idle, sound, the nearest; sloops and old destroyers before the fleet's. only: of that fleet, whose order it is.
     auto send = [&](const Convoy& c, const uint8_t (&nations)[2], int most, double near, int only = -1) {
         int has = 0;
-        for (auto& q : squadrons) has += q.task.order == Order::Escort && q.task.squadron == code(c);
+        for (auto& q : squadrons) has += q.task.order == Order::Escort && q.task.squadron == code(c) && q.kind > Kind::Cruiser;        // a great ship beside them, lend(), is no eye for submarines
         if (has >= most) return;
         const Route& r = line(c);
         const Pose m = station(c, std::clamp(made(c, hour + 8), 0.0, r.length), 0);
@@ -349,6 +349,37 @@ void Navy::escorts(const Shore& s) {
             }
         }
     }
+    // And the great ships of a fleet that covers a landing go with the transports, shared out among all of them by their strength, from two days before: from Scapa Flow to the Thames it is a day and a half.
+    for (size_t i = 0; i < fleets.size(); ++i) if (const Fleet& f = fleets[i]; f.order.what == Charge::Landing && s.war(f.nation)) {
+        struct With { double has; const Voyage* v; };
+        std::vector<With> with;
+        double all = 0;
+        auto great = [&](const Squadron& q) { return q.fleet == int(i) && q.kind <= Kind::Cruiser && !q.ships.empty() && q.station < 0; };
+        for (auto& v : voyages) if (s.allied(f.nation, v.what.nation) && v.leg <= Voyage::Sailing && !v.home && (f.order.where.has(v.what.to, 40000) || (v.to >= 0 && f.order.where.has(book->ports[size_t(v.to)].at, 40000)))) {
+            double has = 0;
+            for (auto& q : squadrons) if (great(q) && q.task.order == Order::Escort && q.task.squadron == code({kTroops, v.id, false})) has += strength(q);
+            with.push_back({has, &v}), all += has;
+        }
+        if (with.empty()) continue;
+        std::vector<int> idle_;
+        for (int k = 0; k < int(squadrons.size()); ++k) if (const Squadron& q = squadrons[size_t(k)]; great(q) && !q.held && q.port >= 0 && q.task.order == Order::Stay && q.nextIn < 0 && hour >= q.rest && fit(q) && knots(q, true) >= 14 && miles(q) > 900) {
+            bool sound = true;
+            for (int n : q.ships) sound &= !ships[size_t(n)].fit() || (ships[size_t(n)].hull > 750 && ships[size_t(n)].engine > 700);
+            if (sound) idle_.push_back(k), all += strength(q);
+        }
+        std::stable_sort(idle_.begin(), idle_.end(), [&](int a, int b) { return strength(squadrons[size_t(a)]) > strength(squadrons[size_t(b)]); });
+        for (int k : idle_) {
+            Squadron& q = squadrons[size_t(k)];
+            auto& least = *std::min_element(with.begin(), with.end(), [](auto& a, auto& b) { return a.has < b.has; });
+            least.has += strength(q);                           // it is meant for these, and waits if they do not sail yet
+            const Voyage& v = *least.v;
+            if (v.leg != Voyage::Sailing && !(v.leg == Voyage::Loading && v.sails - hour <= 48)) continue;
+            const Convoy c{kTroops, v.id, false};
+            const Pose m = station(c, std::clamp(made(c, hour + 24), 0.0, v.line.length), 0);
+            if (apart(book->ports[size_t(q.port)].at, {int32_t(m.x), int32_t(m.y)}) > 1600000) continue;
+            q.task = {}, q.task.order = Order::Escort, q.task.squadron = code(c), q.why = int16_t(Why::Land), q.task.from = 1;
+        }
+    }
     // Troops before all else; then the convoys proper; colliers and the like have what is left.
     for (auto& v : voyages) if (v.leg == Voyage::Sailing || (v.leg == Voyage::Loading && v.sails - hour <= 12)) { const uint8_t n[2] = {v.what.nation, 0}; send({kTroops, v.id, false}, n, 2, 400000); }
     for (int turn = 0; turn < 2 * int(book->routes.size()); ++turn) {
@@ -365,6 +396,53 @@ void Navy::escorts(const Shore& s) {
             if (guarded(c, hour + 10) && (!guarded(c, hour) || made(c, hour) < 60000)) send(c, r.nations, 2, 120000);
         }
     }
+    if (s.still && s.war(s.still)) lend(s);
+}
+// Of Shore::still: his great ships lie in harbour without an order, but for one case: an enemy cruiser or battleship is reported near a convoy of his own, or his troops at sea. Then the nearest that is a match for it goes out to that
+// convoy and with it, as the old battleships did in the winter of 1939; not after the raider, and not more than three of them at a time.
+void Navy::lend(const Shore& s) {
+    constexpr double kNear = 500000, kOut = 900000;             // how near a raider is a danger to a convoy, and from how far help comes [ours]
+    const uint8_t me = s.still;
+    struct Raider { Point at; double strong; };
+    std::vector<Raider> all;
+    const auto& files = known[me];
+    static constexpr double kLooks[] = {900, 250, 160};         // battleship, carrier, cruiser: as in Navy::think()
+    for (size_t k = 0; k < files.size() && k < squadrons.size(); ++k) if (const Sight& x = files[k]; x.hour >= 0 && hour - x.hour <= 48 && !(x.flags & (Sight::Port | Sight::Peace)) && x.kind <= uint8_t(Kind::Cruiser) && s.enemies(me, squadrons[k].nation)) all.push_back({x.at, kLooks[x.kind] * std::max<int>(1, x.ships)});
+    if (all.empty()) return;
+    auto great = [](const Squadron& q) { return q.kind == Kind::Battleship || q.kind == Kind::Cruiser; };
+    int out = 0;
+    for (auto& q : squadrons) out += q.nation == me && great(q) && idle(s, q) && q.task.order == Order::Escort && q.task.squadron < -1;
+    auto help = [&](const Convoy& c) {
+        const Pose m = station(c, std::clamp(made(c, hour + 8), 0.0, line(c).length), 0);
+        const Point meet{int32_t(m.x), int32_t(m.y)};
+        double foe = 0;
+        for (auto& r : all) if (apart(r.at, meet) < kNear) foe = std::max(foe, r.strong);
+        if (foe <= 0 || out >= 3) return;
+        for (auto& q : squadrons) if (great(q) && q.task.order == Order::Escort && q.task.squadron == code(c)) return;      // somebody is with it
+        int best = -1;
+        double far = kOut;
+        for (size_t j = 0; j < squadrons.size(); ++j) if (const Squadron& q = squadrons[j]; q.nation == me && great(q) && idle(s, q) && !charged(q) && !q.ships.empty() && q.station < 0 && q.port >= 0 && q.task.order == Order::Stay && q.nextIn < 0 && hour >= q.rest && fit(q) && knots(q, true) >= 14 && miles(q) > 1500 && strength(q) >= 0.8 * foe) {
+            bool sound = true;
+            for (int i : q.ships) sound &= !ships[size_t(i)].fit() || (ships[size_t(i)].hull > 800 && ships[size_t(i)].engine > 750);
+            if (!sound || apart(book->ports[size_t(q.port)].at, meet) > far) continue;
+            if (const double way = apart(book->ports[size_t(q.port)].at, meet) + farther(q.port, meet, shut(s, me)); way < far) far = way, best = int(j);
+        }
+        if (best < 0) return;
+        Squadron& q = squadrons[size_t(best)];
+        q.task = {}, q.task.order = Order::Escort, q.task.squadron = code(c), q.why = int16_t(Why::Enemy), q.task.from = 1, ++out;
+    };
+    for (auto& v : voyages) if (v.what.nation == me && (v.leg == Voyage::Sailing || (v.leg == Voyage::Loading && v.sails - hour <= 12))) help({kTroops, v.id, false});
+    for (int k = 0; k < int(book->routes.size()); ++k) {
+        const Route& r = book->routes[size_t(k)];
+        const int32_t since = traffic[size_t(k)].convoys;
+        if (since < 0 || !traffic[size_t(k)].open || (r.nations[0] != me && r.nations[1] != me)) continue;
+        const double every = r.many() * kMonth / std::max(1, r.ships), whole = r.length / pace({k, 0, false}) / 3600;
+        for (bool back : {false, true}) for (int64_t n = int64_t((hour - whole) / every) - 1; n <= int64_t((hour + 12) / every) + 1; ++n) {
+            const Convoy c{k, n, back};
+            if (n < 0 || sails(c) < since || !guarded(c, hour + 10)) continue;
+            help(c);
+        }
+    }
 }
 
 bool Navy::shepherd(const Shore& s, int k) {
@@ -374,9 +452,16 @@ bool Navy::shepherd(const Shore& s, int k) {
     const bool there = c.route == kTroops ? line(c).way.size() > 1 : c.route < int(book->routes.size()) && traffic[size_t(c.route)].convoys >= 0 && traffic[size_t(c.route)].open;
     // Who has been ordered to it by hand goes out to where its escort begins, however far that is; the staffs send somebody when it is near.
     bool soon = guarded(c, hour) || guarded(c, hour + 12);
-    for (int h = 2; q.held && !soon && h <= 62; h += 4) soon = guarded(c, hour + h);
+    for (int h = 2; (q.held || q.kind <= Kind::Cruiser) && !soon && h <= 62; h += 4) soon = guarded(c, hour + h);
     if (q.sea() && c.route != kTroops && guarded(c, hour) && !guarded(c, hour + 1) && charged(q) && !q.task.from) ++fleets[size_t(q.fleet)].count.convoys;       // brought through
-    if (!there || !soon || (q.sea() && guarded(c, hour) && !guarded(c, hour + 1))) { q.task = {}, q.why = int16_t(Why::Home); if (q.sea()) sail(s, k); return false; }
+    if (!there || !soon || (q.sea() && guarded(c, hour) && !guarded(c, hour + 1))) {
+        q.task = {}, q.why = int16_t(Why::Home);
+        // Those who came with a landing do not go home when it has reached its shore: they lie off it as long as the steamers do.
+        if (q.sea() && c.route == kTroops && ((charged(q) && charged(q)->order.what == Charge::Landing) || idle(s, q))) for (auto& v : voyages) if (v.id == c.number && v.what.shore && !v.home) if (const int w = book->water.nearest(v.what.to, 8); w >= 0)
+            q.task.order = Order::Patrol, q.task.at = book->water.middle(w), q.task.reach = 8000, q.why = int16_t(Why::Land);
+        if (q.sea()) sail(s, k);
+        return false;
+    }
     const Route& r = line(c);
     // The first ones go ahead of it, the others on its side towards the enemy's coast, or what is taken for it.
     const double side = q.task.from ? (r.columns * 0.5 * kColumns + 900) : 0, ahead = q.task.from ? -600 : 1500;
