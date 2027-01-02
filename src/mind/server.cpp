@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string_view>
 #if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -22,6 +23,9 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #define MIND_SOCKETS 1
 #endif
 
@@ -157,6 +161,7 @@ int left(Clock::time_point until) { return int(std::max<int64_t>(0, std::chrono:
 
 class Wire {                                        // one connection, kept open from request to request
 public:
+    explicit Wire(const std::atomic<bool>& ends) : ends_(ends) {}              // ends: nobody wants the answer any more, and nobody waits for it
     ~Wire() { shut(); }
     bool post(const std::string& address, const char* path, const std::string& what, std::string& answer, int patience, std::string& why) {
         const auto until = Clock::now() + std::chrono::milliseconds(patience);
@@ -173,6 +178,7 @@ public:
         return false;
     }
 private:
+    const std::atomic<bool>& ends_;
     int fd_ = -1;
     void shut() { if (fd_ >= 0) ::close(fd_), fd_ = -1; }
     bool connect(const std::string& a, std::string& why) {
@@ -213,7 +219,7 @@ private:
     bool more(std::string& in, Clock::time_point until, std::string& why) {
         pollfd p{fd_, POLLIN, 0};
         int n;
-        while ((n = ::poll(&p, 1, left(until))) < 0 && errno == EINTR) {}
+        while ((n = ::poll(&p, 1, std::min(100, left(until)))) < 0 ? errno == EINTR : !n && !ends_ && left(until)) {}
         if (n <= 0) return why = "it takes too long", false;
         char b[16384];
         const ssize_t k = ::recv(fd_, b, sizeof b, 0);
@@ -262,6 +268,7 @@ public:
         if (child_ > 0) {
             kill(child_, SIGTERM);
             for (int i = 0; i < 50 && waitpid(child_, nullptr, WNOHANG) == 0; ++i) { if (i == 49) kill(child_, SIGKILL), waitpid(child_, nullptr, 0); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
+            if (s_.address.find('/') != std::string::npos) ::unlink(s_.address.c_str());
         }
     }
     void submit(uint64_t ticket, Request r) override { { const std::lock_guard<std::mutex> l(m_); open_.push_back({ticket, std::move(r)}); } asked_.notify_one(); }
@@ -286,7 +293,8 @@ private:
     std::vector<std::thread> hands_;
     std::string why_ = "not asked yet";
     pid_t child_ = -1;
-    bool ends_ = false, tried_ = false;
+    std::atomic<bool> ends_ = false;                // written under m_, read without it while an answer is on its way
+    bool tried_ = false;
     Clock::time_point again_{};                     // after a failure nobody is kept waiting before that
 
     bool ended() const { const std::lock_guard<std::mutex> l(m_); return ends_; }
@@ -300,13 +308,20 @@ private:
         std::vector<char*> l;
         for (auto& a : s_.command) l.push_back(a.data());
         l.push_back(nullptr);
+        const pid_t own = getpid();
         child_ = fork();
-        if (child_ == 0) { execvp(l[0], l.data()); _exit(127); }
+        if (child_ == 0) {
+#ifdef __linux__
+            if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != own) _exit(127);             // a game that falls over does not leave gigabytes of the card behind
+#endif
+            execvp(l[0], l.data());
+            _exit(127);
+        }
         const auto until = Clock::now() + std::chrono::milliseconds(s_.start);
         while (left(until) && !ended() && !lives(w)) { if (waitpid(child_, nullptr, WNOHANG) == child_) { child_ = -1; return; } std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
     }
     void work() {
-        Wire w;
+        Wire w(ends_);
         for (;;) {
             std::pair<uint64_t, Request> q;
             bool waits;

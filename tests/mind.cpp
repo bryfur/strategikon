@@ -262,6 +262,28 @@ int main() {
         for (Tick t = 30; t < 50; ++t) g.d.tick(t);
         check(g.w.forts[1][1] > 0 && !g.d.journal().back().fault.empty(), "when it is gone the priors decide");
     }
+    {   // Who ends the game is not kept waiting: neither by one that hears and does not answer, nor by one that is still being loaded.
+        auto ends = [](Service s) {
+            auto m = serve(s);
+            m->submit(1, {"", {}, {{"What?", {}, {{"wait", ""}, {"go", "now"}}}}});
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            const auto t = std::chrono::steady_clock::now();
+            m.reset();
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+        };
+        Service deaf, slow;
+        sockaddr_un u{};
+        u.sun_family = AF_UNIX;
+        std::snprintf(u.sun_path, sizeof u.sun_path, "/tmp/mind-deaf-%d.sock", int(getpid()));
+        unlink(u.sun_path);
+        const int ear = socket(AF_UNIX, SOCK_STREAM, 0);
+        check(!bind(ear, reinterpret_cast<sockaddr*>(&u), sizeof u) && !listen(ear, 4), "somebody listens");
+        deaf.address = u.sun_path;
+        check(ends(deaf) < 1, "the end does not wait for an answer");
+        close(ear), unlink(u.sun_path);
+        slow.address = "/tmp/mind-nobody-" + std::to_string(getpid()) + ".sock", slow.command = {"sleep", "60"};
+        check(ends(slow) < 2, "nor for a model that is being loaded");
+    }
 #endif
     std::printf(failed ? "%d failed\n" : "ok\n", failed);
     return failed != 0;
