@@ -55,7 +55,8 @@ public:
     // things and may be called from another thread; it comes some frames later. With `wait` it is all done before it returns.
     struct Land { std::vector<map::Thing> things; std::vector<uint8_t> water; Land(std::vector<map::Thing> t, std::vector<uint8_t> w = {}) : things(std::move(t)), water(std::move(w)) {} };       // water: 1 where there is any, kCells a side from the south-west; may be empty
     using Load = std::function<Land(uint32_t x, uint32_t y)>;       // a tile of level map::kThings
-    void step(double now, const Load& load, bool wait = false, double budget = 1.2);       // milliseconds, for what is past
+    // budget: milliseconds for what is past; what happens now gets three times as much, and if that is not enough it goes on in the next frame.
+    void step(double now, const Load& load, bool wait = false, double budget = 1.2);
 
     // Metres from there to the nearest wall of a house, no more than `gap` on the way in; false: not known yet.
     bool gap(double x, double y, float& gap);
@@ -90,7 +91,7 @@ private:
     bool doFire(const Fire& f);
     void light(Broken& b, double at);
     bool spread(double now);                                    // one house's fire to its neighbours; false: nothing left to do, or not possible yet
-    std::vector<uint32_t> hot_;                                 // burning, and not passed on yet
+    std::vector<std::pair<double, uint32_t>> hot_;              // burning, and not passed on yet: since when, and which of all_; a heap, the earliest first. Who has come to burn earlier stands there twice, and only the earlier counts
     struct Due { double at; int kind; size_t which; };
     std::vector<Due> due_;
     uint64_t turn_ = 1;
@@ -105,6 +106,8 @@ private:
     uint64_t coming_ = 0;
     std::vector<Broken> all_;
     std::unordered_map<uint64_t, std::vector<uint32_t>> where_;     // by tile
+    std::unordered_map<uint64_t, std::unordered_map<uint64_t, uint32_t>> found_;       // the same, by what it is and where in the tile: of a wood under fire there are thousands
+    static uint64_t name(const map::Thing& t) { return uint64_t(t.kind) << 32 | uint64_t(t.x) << 16 | t.y; }
     std::vector<uint64_t> changed_;
     std::deque<Fall> falls_;
     mutable std::mutex mutex_;                                  // of all_ and where_, for wear()

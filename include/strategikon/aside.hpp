@@ -4,7 +4,7 @@
 // Natively each piece has a thread of its own: std::async. In a browser only the page's own thread can start one, and whoever asks for it waits until that has time: a page that was busy for two seconds (something
 // unpacked, its rubbish collected, a picture of it taken) held our picture up for two seconds. So some helpers stand ready there, and a piece is given to whoever is free.
 // What differs: a future of std::async waits when it is thrown away, one of a helper does not. So a piece holds all it needs itself, or its owner waits before he goes: if (busy_.valid()) busy_.wait();
-// A piece that waits for another one does not belong here: all helpers might be waiting. One thread more is std::async's.
+// A piece that waits for another one does not belong here: all helpers might be waiting. Workers may be used in one, for there the caller does the work himself if nobody is free.
 #include <future>
 #include <type_traits>
 #include <utility>
@@ -39,7 +39,7 @@ public:
         { std::lock_guard l(mutex_); waiting_.push_back(std::move(f)); }
         wake_.notify_one();
     }
-    static constexpr int kHelpers = 6;
+    static constexpr int kHelpers = 8;                              // two of them work for the stage as long as a war lasts
 
 private:
     void work() {

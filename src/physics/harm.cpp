@@ -98,10 +98,10 @@ template <class F> bool Harm::near(double x, double y, float reach, F f) {
 }
 
 Broken& Harm::hold(double x, double y, const map::Thing& t) {
-    auto& here = where_[key(x, y)];
-    for (uint32_t i : here) if (Broken& b = all_[i]; b.thing.x == t.x && b.thing.y == t.y && b.thing.kind == t.kind) return b;
+    const auto [it, fresh] = found_[key(x, y)].try_emplace(name(t), uint32_t(all_.size()));
+    if (!fresh) return all_[it->second];
     std::lock_guard l(mutex_);
-    here.push_back(uint32_t(all_.size()));
+    where_[key(x, y)].push_back(uint32_t(all_.size()));
     all_.push_back({x, y, t});
     if (const auto b = blocks_.find(key(x, y)); b != blocks_.end()) for (int j = 0; j < 2; ++j) for (int i = 0; i < 2; ++i) {
         const size_t c = size_t((t.y * 16 >> 16) * 2 + j) * kGrid + size_t((t.x * 16 >> 16) * 2 + i);
@@ -166,15 +166,15 @@ void Harm::light(Broken& b, double at) {
     if (b.lit && b.lit <= at) return;
     b.lit = at, b.out = at + 2400 + 3600 * double(chance(hashOf(hashOf(b.thing.x, b.thing.y, 5), 3)));
     const auto i = uint32_t(&b - all_.data());
-    if (std::find(hot_.begin(), hot_.end(), i) == hot_.end()) hot_.push_back(i);
+    hot_.push_back({at, i}), std::push_heap(hot_.begin(), hot_.end(), std::greater<>());
 }
 // Straw takes fire easily, brick and tile seldom; it falls off with the distance from wall to wall, goes with the wind and hates rain. The numbers are ours, set
 // so that a farmyard burns as a whole and a street of thatch in a strong wind for some houses on.
 bool Harm::spread(double now) {
-    size_t which = hot_.size();
-    for (size_t k = 0; k < hot_.size(); ++k) if (const Broken& b = all_[hot_[k]]; b.lit <= now && (which == hot_.size() || b.lit < all_[hot_[which]].lit)) which = k;
-    if (which == hot_.size()) return false;
-    const Broken from = all_[hot_[which]];
+    auto next_ = [&] { std::pop_heap(hot_.begin(), hot_.end(), std::greater<>()), hot_.pop_back(); };
+    while (!hot_.empty() && hot_.front().first != all_[hot_.front().second].lit) next_();
+    if (hot_.empty() || hot_.front().first > now) return false;
+    const Broken from = all_[hot_.front().second];
     struct Next { double x, y; map::Thing t; double at; };
     std::vector<Next> next;
     const Air w = air ? air(from.lit, from.x, from.y) : Air{};
@@ -190,7 +190,7 @@ bool Harm::spread(double now) {
             const uint32_t dice = hashOf(hashOf(from.thing.x, from.thing.y, 91), hashOf(t.x, t.y, 92));
             if (chance(dice) < std::min(0.95f, 2.6f * tinder(k)) * std::exp(-gap / 7) * with * wet) next.push_back({x, y, t, from.lit + (300 + 1500 * double(chance(hashOf(dice, 1)))) / double(std::sqrt(with))});
         })) return false;
-    hot_.erase(hot_.begin() + long(which));
+    next_();
     for (const Next& n : next) light(hold(n.x, n.y, n.t), n.at);
     return true;
 }
@@ -230,7 +230,7 @@ void Harm::clear() {
     if (busy_.valid()) busy_.wait(), busy_ = {};
     std::lock_guard l(mutex_);
     for (auto& [k, v] : where_) if (!v.empty()) changed_.push_back(k);
-    bursts_.clear(), hot_.clear(), past_.clear(), presses_.clear(), fires_.clear(), all_.clear(), where_.clear(), falls_.clear(), wanted_.clear();
+    bursts_.clear(), hot_.clear(), past_.clear(), presses_.clear(), fires_.clear(), all_.clear(), where_.clear(), found_.clear(), falls_.clear(), wanted_.clear();
 }
 void Harm::burst(const Burst& b) { if (b.kilos > 0) bursts_.push_back(b); }
 void Harm::press(const Press& p) { presses_.push_back(p); }
@@ -266,7 +266,7 @@ bool Harm::load(const std::vector<uint8_t>& in) {
         if (!std::isfinite(s.x + s.y + s.at + double(s.turn)) || s.thing.kind >= map::kThingKinds) continue;
         std::lock_guard l(mutex_);
         const uint64_t k = key(s.x, s.y);
-        where_[k].push_back(uint32_t(all_.size())), changed_.push_back(k);
+        where_[k].push_back(uint32_t(all_.size())), found_[k].try_emplace(name(s.thing), uint32_t(all_.size())), changed_.push_back(k);
         Broken b{s.x, s.y, s.thing};
         b.state = Flat, b.turn = s.turn, b.at = s.at, b.many = s.many, b.sure = false, b.pressed = true;
         b.id = hashOf(uint32_t(int64_t(b.x * 8)), uint32_t(int64_t(b.y * 8)), b.thing.kind);
@@ -279,7 +279,9 @@ bool Harm::load(const std::vector<uint8_t>& in) {
 
 void Harm::step(double now, const Load& load, bool wait, double budget) {
     const auto begun = std::chrono::steady_clock::now();
-    auto left = [&, n = 0]() mutable { return wait || ++n % 16 || std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count() < budget; };
+    // Before every one of them: a shell into a wood is work for a tenth of a millisecond, and sixteen between two looks at the clock were a picture that stood.
+    auto within = [&](double most) { return wait || std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count() < most; };
+    auto left = [&, first = true]() mutable { return std::exchange(first, false) || within(budget); };            // one at least, or a slow machine would never be done
     bool time = true;
     for (;;) {
         if (busy_.valid() && (wait || busy_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) blocks_[coming_] = busy_.get(), blocks_[coming_].used = turn_;
@@ -290,6 +292,7 @@ void Harm::step(double now, const Load& load, bool wait, double budget) {
         for (size_t i = 0; i < fires_.size(); ++i) if (fires_[i].at <= now) due_.push_back({fires_[i].at, 2, i});
         std::stable_sort(due_.begin(), due_.end(), [](const Due& a, const Due& b) { return a.at < b.at; });
         for (const Due& d : due_) {
+            if (&d != due_.data() && !within(budget * 3)) break;
             if (d.kind == 0 ? !doBurst(bursts_[d.which], false) : d.kind == 1 ? !doPress(presses_[d.which]) : !doFire(fires_[d.which])) break;
             if (d.kind == 0) bursts_[d.which].kilos = -1;
             else if (d.kind == 1) presses_[d.which].half = -1;
@@ -313,11 +316,12 @@ void Harm::step(double now, const Load& load, bool wait, double budget) {
         busy_ = strategikon::aside([load, k = coming_] { return sorted(load(uint32_t(k), uint32_t(k >> 32))); });
         if (!wait) break;
     }
-    while (spread(now)) {}
+    while (spread(now) && within(budget * 3)) {}
     if (unsure_) {                                              // a few at a time, or every tile of the war would be read at once
         unsure_ = false;
         size_t asked = 0;
         for (Broken& b : all_) if (!b.sure) {
+            if (!within(budget * 3)) { unsure_ = true; break; }
             const uint64_t k = key(b.x, b.y);
             unsure_ = true;
             if (!blocks_.count(k) && ++asked > 2) continue;
@@ -337,7 +341,6 @@ void Harm::wear(uint32_t x, uint32_t y, std::vector<map::Thing>& things) const {
     const auto it = where_.find(uint64_t(y) << 32 | x);
     if (it == where_.end()) return;
     std::unordered_map<uint64_t, uint32_t> at;
-    auto name = [](const map::Thing& t) { return uint64_t(t.kind) << 32 | uint64_t(t.x) << 16 | t.y; };
     for (uint32_t i : it->second) if (all_[i].state) at[name(all_[i].thing)] = i;
     for (map::Thing& t : things) if (auto f = at.find(name(t)); f != at.end()) {
         const uint8_t s = all_[f->second].state;
