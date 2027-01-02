@@ -64,8 +64,9 @@ constexpr uint64_t kBlock = 256 << 10;                  // four or five tiles, n
 constexpr size_t kKeep = 256;                           // blocks in memory: 64 MB
 
 void lost(const std::string& path) {                    // the page says so, and the game is over
+    if (const auto f = Source::last.exchange(nullptr)) f();
     MAIN_THREAD_EM_ASM({ if (Module.ww2Lost) Module.ww2Lost(UTF8ToString($0)); }, path.c_str());
-    emscripten_force_exit(1);
+    for (;;) emscripten_thread_sleep(1000);             // this thread is done; the others may still have a war to write down
 }
 
 struct Fetched : Source {
@@ -84,6 +85,7 @@ struct Fetched : Source {
         static std::atomic<int> urgent = 0, wished = 0;
         if (!later) { ++urgent; const double n = whole(from, to, into); --urgent; return n; }
         if (soon) ++wished;
+        for (int k = 0; held && k < 6000; ++k) emscripten_thread_sleep(10);
         double n = 0;
         for (constexpr uint64_t kStep = 1 << 20; from < to; into += std::min(kStep, to - from), from += std::min(kStep, to - from)) {
             for (int k = 0; (urgent || (!soon && wished)) && !(wanted && *wanted) && k < (soon ? 30 : 1000); ++k) emscripten_thread_sleep(10);     // but never for good: while a war reads its fields there is always somebody waiting

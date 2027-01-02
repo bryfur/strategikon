@@ -243,13 +243,13 @@ void World::take(const std::vector<std::pair<uint16_t, uint16_t>>& now) {
     for (size_t a = 1; a < held.size(); ++a) parts[a] = uint16_t(number_[globe->areas[a].owner[era]] << 8 | held[a]);
     const auto before = parts_;
     { std::lock_guard lock(areaMutex_); parts_ = std::make_shared<const std::vector<uint16_t>>(parts); }
-    changed_[0] = ownerSide, changed_[1] = 0;
+    changed_ = {};
     for (uint32_t y = 0; y + 1 < rows_.size(); ++y) for (uint32_t k = rows_[y]; k < rows_[y + 1]; ++k) {
         const uint16_t a = runs_[k].area;
         if (before && (*before)[a] == parts[a]) continue;
         const uint32_t x0 = runs_[k].x, x1 = k + 1 < rows_[y + 1] ? runs_[k + 1].x : ownerSide;
         std::fill(owner.begin() + ptrdiff_t(size_t(y) * ownerSide + x0), owner.begin() + ptrdiff_t(size_t(y) * ownerSide + x1), held[a]);
-        changed_[0] = std::min(changed_[0], y), changed_[1] = std::max(changed_[1], y + 1);
+        changed_.add(x0, y, x1, y + 1);
         if (before) renew(left + x0 * 1000.0 - 1000, kY0 + y * 1000.0 - 1000, left + x1 * 1000.0 + 1000, kY0 + y * 1000.0 + 2000);
     }
     for (auto& s : squares_) colour(s.x, s.y, s.holder);
@@ -264,7 +264,7 @@ void World::hold(std::vector<Square> now) {
     now.erase(std::unique(now.begin(), now.end(), [](const Square& a, const Square& b) { return a.x == b.x && a.y == b.y; }), now.end());
     if (now == squares_) return;
     auto whole = [](const Square& a, const Square& b) { return std::tie(a.y, a.x, a.holder) < std::tie(b.y, b.x, b.holder); };
-    changed_[0] = ownerSide, changed_[1] = 0;
+    changed_ = {};
     for (auto& s : squares_) if (!std::binary_search(now.begin(), now.end(), s, before)) colour(s.x, s.y, 0);
     for (auto& s : now) if (!std::binary_search(squares_.begin(), squares_.end(), s, whole)) colour(s.x, s.y, s.holder);
     squares_ = std::move(now), ++ownerChanges_;
@@ -283,7 +283,7 @@ void World::colour(uint32_t col, uint32_t row, uint16_t holder) {
             other |= std::exchange(owner[size_t(y) * ownerSide + x], is) != is;
         }
     }
-    if (other) changed_[0] = std::min(changed_[0], y0), changed_[1] = std::max(changed_[1], y0 + 8);
+    if (other) changed_.add(x0, y0, x0 + 8, y0 + 8);
 }
 
 bool World::holdsLand(uint8_t country) const {

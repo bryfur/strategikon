@@ -1,6 +1,7 @@
 #include <strategikon/profile.hpp>
 #include "globe.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -59,17 +60,21 @@ void Globe::init(Gpu& gpu, const map::World& world, Format colour, Format depth,
     p.compare = Compare::Always, ball_ = gpu.pipeline(p);
     line_ = gpu.pipeline({.vert = globe_line_vert, .frag = globe_line_frag, .buffers = 2, .colour = colour, .depth = depth, .samples = samples, .write = false, .blend = true, .compare = Compare::Greater});
     colours();
-    for (auto& c : shared_->chunks) for (int k = 0; k < 6; ++k) if (shared_->pictures[c.picture].name == kNames[k] && c.level >= uint32_t(skip_[k])) ++wanted_;
+    for (auto& c : shared_->chunks) for (int k = 0; k < 6; ++k) if (shared_->pictures[c.picture].name == kNames[k] && c.level >= uint32_t(skip_[k])) ++wanted_, coarse_ += !turnOf(k, c);
     thread_ = std::thread([this] { work(); });
 }
 
+// 0: what the chart's own sea needs; 1: what the globe needs besides before it can be drawn at all (prepare()); 2: what only makes it finer.
+int Globe::turnOf(int k, const map::Globe::Chunk& c) const { return k < 4 && shared_->pictures[c.picture].width >> c.level > 2048 ? 2 : k > 2; }
 void Globe::work() {
-    for (uint32_t i = 0; i < shared_->chunks.size() && !stop_; ++i) {
+    for (int now = 0; now < 3; ++now) for (uint32_t i = 0; i < shared_->chunks.size() && !stop_; ++i) {
         const auto& c = shared_->chunks[i];
         int k = 0;
         while (k < 6 && shared_->pictures[c.picture].name != kNames[k]) ++k;
-        if (k == 6 || c.level < uint32_t(skip_[k])) continue;
-        map::later = shared_->pictures[c.picture].width >> c.level > 2048;       // the fine ones are for whoever has time
+        if (k == 6 || c.level < uint32_t(skip_[k]) || turnOf(k, c) != now) continue;
+        map::later = now > 0, map::soon = now == 1;             // the fine ones are for whoever has time
+        while (now == 2 && !fine && !stop_) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (stop_) return;
         Come t{i, {}};
         if (!shared_->read(c, t.bytes)) { fprintf(stderr, "world.globe is damaged\n"), lost_ = true; return; }
         std::unique_lock l(mutex_);

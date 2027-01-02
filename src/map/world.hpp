@@ -263,7 +263,8 @@ public:
     void hold(std::vector<Square> now);
     uint16_t areaKm(int x, int y) const;                                    // of a further chart, the kilometre x, y counted from its south-west corner: the row of Globe::areas; 0: none
     int era = -1;                                                           // which of the two days of the globe's table its owners are those of: set it before open(); -1: by linesOf
-    std::pair<uint32_t, uint32_t> changedRows() const { return {changed_[0], changed_[1]}; }         // of `owner`, by the last of these
+    struct Box { uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0; bool empty() const { return x0 >= x1 || y0 >= y1; } void add(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { *this = empty() ? Box{a, b, c, d} : Box{std::min(x0, a), std::min(y0, b), std::max(x1, c), std::max(y1, d)}; } };
+    Box changed() const { return changed_; }                                                        // of `owner`, by the last of these
     // The borders in force, coarsely: calls f(x0, y0, x1, y1) for each straight piece.
     template <class F> void borders(F f) const {
         const auto [held, parts] = [&] { std::lock_guard lock(areaMutex_); return std::pair(holders_, parts_); }();
@@ -472,7 +473,7 @@ private:
     std::vector<std::pair<uint16_t, uint16_t>> taken_;
     std::vector<Square> squares_;                                           // by row and column
     void colour(uint32_t col, uint32_t row, uint16_t holder);
-    uint32_t changed_[2] = {};
+    Box changed_;
     mutable std::mutex areaMutex_;
     std::atomic<uint32_t> ownerChanges_ = 0;
     static constexpr int kRenewed = 10;                                     // finer tiles have the number of theirs of this level, 8 km wide

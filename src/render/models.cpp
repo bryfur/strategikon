@@ -89,18 +89,18 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     }
     auto table = [&](const void* data, size_t bytes) { Buffer b = gpu.buffer(std::max<size_t>(bytes, 16)); gpu.write(b, 0, data, bytes); return b; };
     // Pieces of shapes, in places of one size behind the far levels of everything, which always stay. A card of its own takes them all, up to
-    // 400 MB of vertices; a small one a quarter of that.
+    // 400 MB of vertices; a small one a quarter of that; a browser half of it, for there they come one by one over a line, and its card's memory is not ours alone.
     farV_ = pack_.chunks[0].vertices, farI_ = pack_.chunks[0].indices + (pack_.chunks[0].indices & 1), slotV_ = 1, slotI_ = 2;
     for (size_t i = 1; i < pack_.chunks.size(); ++i) slotV_ = std::max<uint64_t>(slotV_, pack_.chunks[i].vertices), slotI_ = std::max<uint64_t>(slotI_, pack_.chunks[i].indices);
-    const uint64_t most = std::min<uint64_t>(few ? kVertices * room_ / std::min(pack_.pages, kRoom) : gpu.small ? kVertices : kVertices * 4, gpu.mostBytes / sizeof(Pack::Vertex));
+    const uint64_t most = std::min<uint64_t>(few ? kVertices * room_ / std::min(pack_.pages, kRoom) : gpu.small ? kVertices : kVertices * (gpu.costly ? 2 : 4), gpu.mostBytes / sizeof(Pack::Vertex));
     if (farV_ > gpu.mostBytes / sizeof(Pack::Vertex)) return no("this graphics card cannot take that many vertices in one buffer");
     const uint64_t slots = std::min<uint64_t>(pack_.chunks.size() - 1, most > farV_ ? (most - farV_) / slotV_ : 0);
     pieces_.start(pack_.chunks.size(), uint32_t(slots), 1), textures_.start(pack_.pages, room_);
     for (auto [b, l] : {std::pair{&vertices_, Pack::Vertices}, {&indices_, Pack::Indices}, {&poses_, Pack::Poses}}) *b = gpu.buffer(std::max<uint64_t>(l == Pack::Vertices ? (farV_ + slots * slotV_) * sizeof(Pack::Vertex) : l == Pack::Indices ? (farI_ + slots * slotI_) * 2 : (pack_.size(l) + 3) / 4 * 4 + pack_.joints.size() * 16, 16));      // the joints stand behind the poses
-    shaped_ = false, frames_ = 0, near_.clear();
+    shaped_ = false, frames_ = 0, near_.clear(), std::fill(std::begin(sent_), std::end(sent_), size_t(0));
     chunkOf_.clear();
     for (auto& l : pack_.levels) chunkOf_.push_back(uint16_t(pack_.chunk(l)));
-    if (!raw_.empty()) shape();
+    if (!raw_.empty()) shape(~size_t(0));
     shown_ = pack_.levels;
     for (auto& l : shown_) l.page = none(l.page);
     shapes_ = table(shapes.data(), shapes.size() * sizeof(Shape)), levels_ = table(shown_.data(), shown_.size() * sizeof(Pack::Level)), parts_ = table(pack_.parts.data(), pack_.parts.size() * sizeof(Pack::Part));
@@ -136,9 +136,15 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     return true;
 }
 
-void Models::shape() {
+// To the card, so many bytes at a time: all at once they held up the picture for a third of a second and more on the first way down.
+void Models::shape(size_t most) {
     const Buffer* to[] = {&vertices_, &indices_, &poses_};
-    for (size_t i = 0; i < 3; ++i) if (!raw_[i].empty()) gpu_->write(*to[i], 0, raw_[i].data(), raw_[i].size());
+    for (size_t i = 0; i < 3; ++i) {
+        const size_t n = std::min(most, raw_[i].size() - sent_[i]);
+        if (n) gpu_->write(*to[i], sent_[i], raw_[i].data() + sent_[i], n);
+        sent_[i] += n, most -= n;
+        if (sent_[i] < raw_[i].size()) return;
+    }
     uint64_t at = 0;
     if (small_) for (uint32_t p = 0; p < pack_.pages; ++p) for (const Image* i : {&smallBase_, &smallSurface_}) for (uint32_t m = kFifth; m < pack_.mips; ++m) {
         const uint32_t w = pack_.side >> m;
@@ -162,7 +168,10 @@ uint32_t Models::level(const Pack::Model& m, uint32_t l, float pixels, int32_t& 
 void Models::fetch(bool first) {
     const bool far = pack_.far();
     if (far && first) {
-        map::later = map::soon = true;                                  // at once, while the line has nothing to do but wait for the war to be set up: all houses, trees and men hang on it. Then before the globe's fine pictures, the weather and any texture
+        // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or the game expects it (expect()).
+        // Then before the globe's fine pictures, the weather and any texture.
+        { std::unique_lock l(mutex_); wake_.wait(l, [&] { return stop_ || wanted_; }); if (stop_) return; }
+        map::later = map::soon = true;
         std::vector<std::vector<uint8_t>> raw;
         if (!readShapes(raw)) fprintf(stderr, "the shapes of the models are damaged: none are drawn\n");
         std::lock_guard l(mutex_);
@@ -212,7 +221,7 @@ void Models::arrive() {
     uint64_t budget = uint64_t(std::clamp(passed * 750e6, 3e6, 23e6));
     last_ = now;
     std::unique_lock l(mutex_);
-    if (!shaped_ && !raw_.empty()) shape();
+    if (!shaped_ && !raw_.empty()) shape(pack_.far() ? size_t(12) << 20 : ~size_t(0));
     while (shaped_ && budget && !near_.empty()) {
         const Near n = std::move(near_.front());
         near_.erase(near_.begin());
@@ -222,8 +231,9 @@ void Models::arrive() {
         gpu_->write(vertices_, (farV_ + place * slotV_) * sizeof(Pack::Vertex), n.v.data(), n.v.size()), gpu_->write(indices_, (farI_ + place * slotI_) * 2, n.i.data(), n.i.size());
         budget -= std::min<uint64_t>(budget, n.v.size() + n.i.size());
     }
-    // A file is read ahead while there is room; from a server only pages of textures, one after the other.
-    pieces_.picture(float(passed), pack_.far() ? 0 : 4), textures_.picture(float(passed), pack_.far() ? frames_ > kFirst : 4);
+    // A file is read ahead while there is room; from a server only pages of textures, one after the other, and not before somebody has been down where they are seen: it is a hundred megabytes.
+    been_ |= textures_.wanted > 0;
+    pieces_.picture(float(passed), pack_.far() ? 0 : 4), textures_.picture(float(passed), pack_.far() ? been_ && frames_ > kFirst : 4);
     missing_ = (wanted_ && !shaped_) + pieces_.missing + textures_.missing, ++frames_;
     stats.pieces = pieces_.wanted, stats.pages = textures_.wanted, stats.starved = pieces_.starved + textures_.starved;
     wake_.notify_all();
@@ -338,7 +348,7 @@ void Models::use(const Pipeline& p, const Buffer& instances, Textures land) cons
 
 // The shapes are; or else they are wanted.
 bool Models::here() {
-    if (!shaped_ && !wanted_) { std::lock_guard l(mutex_); wanted_ = true; }
+    expect();
     return shaped_;
 }
 

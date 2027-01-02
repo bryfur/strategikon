@@ -87,6 +87,7 @@ struct Gpu::Impl {
     wgpu::BindGroupLayout bufferSet[kBuffers + 1];
     std::map<std::string, wgpu::BindGroupLayout> textureSets;       // by the kinds of their images
     std::map<std::vector<WGPUBindGroupLayout>, wgpu::PipelineLayout> layouts;
+    std::map<const void*, wgpu::ShaderModule> modules;              // by their text: the land's is 230 kB, read and checked anew for each pipeline
     std::map<std::vector<void*>, wgpu::BindGroup> groups;           // of buffers used together
     wgpu::BindGroup common, empty;
     std::vector<wgpu::Texture> oldTextures;             // to free after this frame; the rest goes with its last user
@@ -104,6 +105,11 @@ struct Gpu::Impl {
     double asked = 0, since = 0, blind = 0;             // when begin() was last called, ms, how long before that, and for how many seconds the window gives no picture
     int tried = 0;                                      // frames sent without waiting any longer, since the last word
     bool patient(double& unheard);
+    // A card that refuses something says so once, or not at all, and shows the last picture from then on. So once a second a number goes along with a picture, and is looked for afterwards.
+    wgpu::Buffer mark, told;
+    uint32_t number = 0;
+    double looked = 0;
+    bool looking = false;
 #endif
 
     // Timings: a pass has two marks; stamp() names all passes since the one before.
@@ -147,7 +153,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     (void)validate;
     i.instance = wgpu::CreateInstance();
     i.device = wgpu::Device::Acquire(WGPUDevice(EM_ASM_PTR({ return WebGPU.importJsDevice(Module.ww2Device); })));
-    name = "WebGPU in a browser";
+    name = "WebGPU in a browser", small = spare = std::getenv(STRATEGIKON_ENV "SPARE");
 #else
     wgpu::InstanceDescriptor id;
     const wgpu::InstanceFeatureName waits = wgpu::InstanceFeatureName::TimedWaitAny;
@@ -191,7 +197,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
         i.device = std::move(d);
     }));
 #endif
-    i.queue = i.device.GetQueue();
+    i.queue = i.device.GetQueue(), costly = true;
 #ifndef __EMSCRIPTEN__
     if (validate) for (auto& [f, n] : {std::pair{wgpu::FeatureName::Float32Filterable, "float32-filterable"}, {wgpu::FeatureName::RG11B10UfloatRenderable, "rg11b10ufloat-renderable"}, {wgpu::FeatureName::TextureCompressionBC, "texture-compression-bc"}, {wgpu::FeatureName::TimestampQuery, "timestamp-query"}})
         fprintf(stderr, "%s: %s %s\n", name.c_str(), i.device.HasFeature(f) ? "has" : "has NO", n);
@@ -209,6 +215,10 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     of(i.ring).buffer = i.device.CreateBuffer(&bd);
     i.memory.resize(kRing);
 
+#ifdef __EMSCRIPTEN__
+    bd.size = 4, bd.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst, i.mark = i.device.CreateBuffer(&bd);
+    bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, i.told = i.device.CreateBuffer(&bd);
+#endif
     // Set 0: the frame block, five samplers, the constants. As in shaders/common.glsl.
     std::vector<wgpu::BindGroupLayoutEntry> le(7);
     std::vector<wgpu::BindGroupEntry> ge(7);
@@ -334,9 +344,21 @@ void Gpu::end() {
         i.encoder.CopyBufferToBuffer(t->resolve, 0, t->read, 0, t->passes * 16);
     }
     if (i.used) i.queue.WriteBuffer(of(i.ring).buffer, 0, i.memory.data(), (i.used + 3) / 4 * 4);
+#ifdef __EMSCRIPTEN__
+    const bool look = !i.looking && emscripten_get_now() > i.looked + 1000;
+    if (look) ++i.number, i.queue.WriteBuffer(i.mark, 0, &i.number, 4), i.encoder.CopyBufferToBuffer(i.mark, 0, i.told, 0, 4);
+#endif
     wgpu::CommandBuffer c = i.encoder.Finish();
     i.queue.Submit(1, &c);
     i.encoder = nullptr;
+#ifdef __EMSCRIPTEN__
+    if (look) i.looking = true, i.looked = emscripten_get_now(), i.told.MapAsync(wgpu::MapMode::Read, 0, 4, kLater, [this](wgpu::MapAsyncStatus s, wgpu::StringView) {
+        i_->looking = false;
+        if (s != wgpu::MapAsyncStatus::Success) return;
+        refused = *static_cast<const uint32_t*>(i_->told.GetConstMappedRange(0, 4)) == i_->number ? 0 : refused + 1;
+        i_->told.Unmap();
+    });
+#endif
     i.queue.OnSubmittedWorkDone(kLater, [p = &i.done, n = ++i.sent](wgpu::QueueWorkDoneStatus, wgpu::StringView) { *p = std::max(*p, n); });
     if (t && t->passes) {
         t->busy = true;
@@ -458,11 +480,15 @@ Pipeline Gpu::pipeline(const PipelineInfo& p) {
     Impl& i = *i_;
     wgpu::ShaderModule m[2];
     for (int k = 0; k < (p.frag.bytes ? 2 : 1); ++k) {
-        wgpu::ShaderSourceWGSL s;
-        s.code = static_cast<const char*>((k ? p.frag : p.vert).code);
-        wgpu::ShaderModuleDescriptor d;
-        d.nextInChain = &s;
-        m[k] = i.device.CreateShaderModule(&d);
+        const void* text = (k ? p.frag : p.vert).code;
+        if (auto& known = i.modules[text]; known) m[k] = known;
+        else {
+            wgpu::ShaderSourceWGSL s;
+            s.code = static_cast<const char*>(text);
+            wgpu::ShaderModuleDescriptor d;
+            d.nextInChain = &s;
+            m[k] = known = i.device.CreateShaderModule(&d);
+        }
     }
     if (!i.bufferSet[p.buffers]) {
         std::vector<wgpu::BindGroupLayoutEntry> e(size_t(p.buffers));

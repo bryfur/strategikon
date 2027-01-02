@@ -34,7 +34,7 @@ void Terrain::init(Gpu& gpu, World& world, Format colour, Format depth, int samp
     gpu_ = &gpu, world_ = &world, chart_ = world.chart, worlds_[chart_] = std::shared_ptr<World>(&world, [](World*) {});
     bridges_.init(gpu, worlds_[chart_]);
     // Fewer places for tiles on a card that takes fewer layers: they are read again more often when the camera turns back.
-    slots_.resize(size_t(std::min<uint32_t>(kSlots, gpu.mostLayers)));
+    slots_.resize(size_t(std::min<uint32_t>(gpu.spare ? kSlots / 2 : kSlots, gpu.mostLayers)));
     auto layered = [&](uint32_t side, Format f) { return gpu.image({.width = side, .height = side, .layers = uint32_t(slots_.size()), .format = f, .array = true}); };
     auto square = [&](uint32_t side, Format f, uint32_t mips = 1) { return gpu.image({.width = side, .height = side, .mips = mips, .format = f}); };
     heights_ = layered(kHeightN, Format::R16), covers_ = layered(kCoverN, Format::RG8U), lines_ = layered(kCoverN, Format::RGBA8), marks_ = layered(kCoverN, Format::RG8U);
@@ -113,7 +113,7 @@ void Terrain::init(Gpu& gpu, World& world, Format colour, Format depth, int samp
     fill(skies_, std::vector<uint8_t>(4 * Weather::kSide * Weather::kSide).data());
     for (uint32_t m = 0; m < NM; ++m) fill(noise_, noise.data() + mipAt[m], m);
 
-    sheet(world);
+    sheet(world), lay(world, ~size_t(0));
     globe.init(gpu, world, colour, depth, samples, sheets_[chart_].owners, noise_);
     colour_ = colour, depth_ = depth, samples_ = samples, grounds(chart_);
     PipelineInfo p{.vert = things_vert, .frag = things_frag, .buffers = 2, .textures = {land()}, .colour = colour, .depth = depth, .samples = samples};
@@ -138,9 +138,11 @@ void Terrain::init(Gpu& gpu, World& world, Format colour, Format depth, int samp
 // What a chart has of its own on the card: whose each kilometre is, the tints of the land, the colours of its countries.
 // The ground's shader for one chart, cut to what can show at a distance: terrain_land.glsl.
 void Terrain::grounds(int chart) {
-    Ground& c = grounds_[chart ? 1 : 0];
+    // Asia's shader draws Europe as well (its farming hangs on a mark in `lands`), only a little slower. In a browser both charts have that one: eight more pipelines on the first way to Asia
+    // are ten seconds and more in Firefox on Windows, in which the whole page stands, without a word from us, for that is not drawn either.
+    Ground& c = grounds_[shaded(chart)];
     if (chart && farGround_.valid()) farGround_.get();
-    if (!c.near) makeGround(c, {.buffers = 2, .textures = {land(), globe.near()}, .colour = colour_, .depth = depth_, .samples = samples_}, chart != 0);
+    if (!c.near) makeGround(c, {.buffers = 2, .textures = {land(), globe.near()}, .colour = colour_, .depth = depth_, .samples = samples_}, chart || gpu_->costly);
 }
 void Terrain::makeGround(Ground& c, PipelineInfo p, bool rice) {
     // Each is heavy work for the driver, and where it can do several at once they take a third of the time.
@@ -164,12 +166,32 @@ void Terrain::sheet(World& world) {
     Sheet& s = sheets_[chart];
     const uint32_t side = std::max(1u, world.landSide);
     s.owners = gpu_->image({.width = world.ownerSide, .height = world.ownerSide, .format = Format::R8U}), s.lands = gpu_->image({.width = side, .height = side, .format = Format::RG8U}), s.countries = gpu_->buffer(256 * 16);
-    std::vector<uint8_t> land(size_t(side) * side * 2, 0);
-    for (size_t i = 0, n = world.land.size() / 2; i < n; ++i) land[2 * i] = world.land[i], land[2 * i + 1] = world.land[i + n];
-    gpu_->write(s.owners, {.width = world.ownerSide, .height = world.ownerSide}, world.owner.data(), world.owner.size()), gpu_->write(s.lands, {.width = side, .height = side}, land.data(), land.size());
     s.set = gpu_->textures({&heights_, &covers_, &lines_, &s.owners, &noise_, &shadow_, &marks_, &s.lands, &skies_, &digs_, &soils_});       // as in shaders/land.glsl
-    s.seen = world.ownerChanges();
+    s.seen = world.ownerChanges(), s.old = {0, 0, world.ownerSide, world.ownerSide};
     tables();
+}
+// A hundred megabytes for a whole chart: so much of it at a time that no picture waits. True when all is there.
+bool Terrain::lay(World& world, size_t most) {
+    Sheet& s = sheets_[world.chart];
+    while (!s.old.empty() && most) {
+        const uint32_t wide = s.old.x1 - s.old.x0, rows = std::min(s.old.y1 - s.old.y0, uint32_t(std::max<size_t>(1, most / wide)));
+        std::vector<uint8_t> part;
+        const uint8_t* from = world.owner.data() + size_t(s.old.y0) * world.ownerSide + s.old.x0;
+        if (wide != world.ownerSide) {
+            part.resize(size_t(wide) * rows);
+            for (uint32_t y = 0; y < rows; ++y) std::memcpy(part.data() + size_t(y) * wide, from + size_t(y) * world.ownerSide, wide);
+        }
+        gpu_->write(s.owners, {.x = s.old.x0, .y = s.old.y0, .width = wide, .height = rows}, part.empty() ? from : part.data(), uint64_t(wide) * rows);
+        s.old.y0 += rows, most -= std::min(most, size_t(wide) * rows);
+    }
+    while (s.laid < s.lands.height && most) {
+        const uint32_t side = s.lands.width, rows = std::min(side - s.laid, uint32_t(std::max<size_t>(1, most / 2 / side)));
+        std::vector<uint8_t> land(size_t(side) * rows * 2, 0);
+        if (const size_t n = world.land.size() / 2, at = size_t(s.laid) * side; at + size_t(side) * rows <= n) for (size_t i = 0; i < size_t(side) * rows; ++i) land[2 * i] = world.land[at + i], land[2 * i + 1] = world.land[at + i + n];
+        gpu_->write(s.lands, {.y = s.laid, .width = side, .height = rows}, land.data(), land.size());
+        s.laid += rows, most -= std::min(most, land.size());
+    }
+    return s.old.empty() && s.laid == s.lands.height;
 }
 
 void Terrain::join(std::shared_ptr<World> world) {
@@ -186,10 +208,13 @@ void Terrain::plant(int chart, std::shared_ptr<const render::Planting> p) {
 }
 void Terrain::turn(double x) {
     const int chart = map::chartOf(x);
-    away_ = chart >= map::kCharts || !worlds_[chart];
+    const bool there = chart < map::kCharts && worlds_[chart];
+    if (there && !sheets_[chart].set) sheet(*worlds_[chart]);
+    // Its tables are on their way to the card, or the driver is still at its shaders: the globe alone is there so long, and nobody waits.
+    late_ = there && chart != chart_ && (!lay(*worlds_[chart], kLay) || (chart && farGround_.valid() && farGround_.wait_for(std::chrono::seconds(0)) != std::future_status::ready));
+    away_ = !there || late_;
     if (chart == chart_ || away_) return;
     chart_ = chart, world_ = worlds_[chart].get(), skyOf_ = nullptr;
-    if (!sheets_[chart].set) sheet(*world_);
     grounds(chart);
     bridges_.on(worlds_[chart]);
 }
@@ -601,10 +626,12 @@ void Terrain::prepare(const Camera& cam, float width, float height, float share,
         planes_[0][i] = w + x, planes_[1][i] = w - x, planes_[2][i] = w + y, planes_[3][i] = w - y, planes_[4][i] = w;
     }
     if (const uint32_t now = world_->ownerChanges(); now != sheets_[chart_].seen) {     // land has changed hands in peace: the tint at once; the tiles with their borders have numbers of their own
-        auto [from, to] = chart_ && now == sheets_[chart_].seen + 1 ? world_->changedRows() : std::pair(0u, world_->ownerSide);
-        sheets_[chart_].seen = now;
-        for (uint32_t y = from; y < to; y += 512) own(0, y, world_->ownerSide, std::min(512u, to - y), world_->owner.data() + size_t(y) * world_->ownerSide, chart_);
+        Sheet& s = sheets_[chart_];
+        const auto box = chart_ && now == s.seen + 1 ? world_->changed() : World::Box{0, 0, world_->ownerSide, world_->ownerSide};
+        if (!box.empty()) s.old.add(box.x0, box.y0, box.x1, box.y1);
+        s.seen = now;
     }
+    lay(*world_, kLay);
     upload(time);
     drawn_.clear(), thingDraws_.clear(), wanted_.clear();
     pending_ = fading_ = 0;
@@ -782,7 +809,7 @@ void Terrain::dig(const Camera& cam) {
 }
 
 void Terrain::drawGround(bool sun, Textures land, int finerThan, int part) {
-    const Ground& g = grounds_[chart_ ? 1 : 0];
+    const Ground& g = grounds_[shaded(chart_)];
     const auto cutOf = [](const Drawn& d) { return d.roofs[3] >> 1 & 3u; };
     uint32_t n = 0;                                                     // tiles are sorted, finest first
     const auto whole = uint32_t(drawn_.size()) - rim_;

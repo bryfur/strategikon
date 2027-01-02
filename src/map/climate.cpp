@@ -77,6 +77,16 @@ void Weather::need(int k) const {
     for (size_t f = 0; f < kFields; ++f) std::memcpy(t.data.data() + (f * size_t(t.days) + from) * day, raw.data() + f * days * day, days * day);
     t.here[size_t(k)].store(true, std::memory_order_release);
 }
+bool Weather::here(int day) const {
+    if (!table_ || !table_->file) return true;
+    const auto has = [&](int d) { return table_->here[size_t(std::clamp(d, 0, table_->days - 1) / kPart)].load(std::memory_order_acquire); };
+    for (int d = since(day - 1); d <= day + 1; ++d) {
+        int other;
+        float mix;
+        if (!has(source(d, other, mix)) || (mix > 0 && !has(other))) return false;
+    }
+    return true;
+}
 void Weather::rest() const {
     if (table_ && table_->file) for (size_t k = 0; k < table_->parts.size(); ++k) need(int(k));
 }
@@ -118,13 +128,14 @@ float Weather::value(Field f, int day, int cell) const {
 
 // The ground remembers: rain that has not dried, cold that has not thawed. Worked out from the hundred days before.
 // The constants are ours, set so that October 1941 before Moscow is mud, January 1940 frozen, and September 1939 dry.
+int Weather::since(int day) const { return day - begin_ > 100 || begin_ < -table_->first ? day - 100 : std::max(day - 100, -table_->first); }        // not from before the table, unless the war itself begins there
 std::shared_ptr<const Weather::Ground> Weather::ground(int day) const {
     {
         std::lock_guard l(mutex_);
         for (auto& g : grounds_) if (g.first == day) return g.second;
     }
     auto g = std::make_shared<Ground>();
-    const int from = day - begin_ > 100 || begin_ < -table_->first ? day - 100 : std::max(day - 100, -table_->first);        // not from before the table, unless the war itself begins there
+    const int from = since(day);
     constexpr size_t N = size_t(kSide) * kSide;
     // Day by day, all squares at once: where a day comes from is the same for each of them.
     std::vector<float> wet(N), cold(N), got[3];
