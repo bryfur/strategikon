@@ -611,10 +611,12 @@ Urge States::urge(int r) const {
             u.time += pressure(last);
         }
         // One thing at a time. But who has taken a neutral country only to get at his enemy is not held back by it when he goes at that enemy, as he is not while it
-        // still fights: whoever took Norway in April could go west in May.
+        // still fights: whoever took Norway in April could go west in May. And for an attack the staff says when the army can go again: how much of it is bound, and in how many days it stands at the
+        // new border. The calendar holds only him back who has no staff to ask. Else whoever beat Yugoslavia in May went at the Soviet Union later than he who was still fighting there in June.
+        const bool staffed = data->questions[size_t(q)].form == Question::Attack && t >= 0 && last_.answer(a.power, t);
         for (size_t o = 0; o < crises_.size(); ++o) if (const Crisis& c = crises_[o]; c.claimant == a.power && std::find(a.about.begin(), a.about.end(), int(o)) == a.about.end()) {
             if (c.stage >= Talks && c.stage < Settled && c.stage != Fighting) u.burden = std::max(u.burden, 250);
-            else if (c.moved >= 0 && c.stage >= Settled && !(whole && data->attack(int(o)))) u.burden = std::max(u.burden, 200 * std::max(0, 90 - (last_.day - c.moved)) / 90);
+            else if (c.moved >= 0 && c.stage >= Settled && !staffed && !(whole && data->attack(int(o)))) u.burden = std::max(u.burden, 200 * std::max(0, 90 - (last_.day - c.moved)) / 90);
         }
         const bool war = std::any_of(a.needs.begin(), a.needs.end(), [](const Fact& f) { return f.kind == Fact::War || f.kind == Fact::AtWar || f.kind == Fact::Beaten || f.kind == Fact::Losing; });
         if (me.foes && !war) u.burden += 250;

@@ -65,7 +65,13 @@ void States::agreed(const Signing& a) {
             replaced_[p] = last_.day;
             for (int o = 0; o < n; ++o) if (o != p) alarm_[o][p] = int16_t(alarm_[o][p] * 6 / 10);
         }
-        if (a.lonely.has(p)) for (int o = 0; o < n; ++o) if (o != p && !others.has(o)) word_[p][o] = 0, released_[p] |= bit(o), std::erase_if(treaties_, [&](auto& t) { return t.kind == 3 && ((t.a == p && t.b == o) || (t.a == o && t.b == p)); });
+        // It stays out of all alliances: its word to others is broken. But only who had its word can say so, and not China of France.
+        if (a.lonely.has(p)) for (int o = 0; o < n; ++o) if (o != p && !others.has(o)) {
+            const bool word = pledged(p, o, -1) > 0;
+            const bool pact = std::erase_if(treaties_, [&](auto& t) { return t.kind == 3 && ((t.a == p && t.b == o) || (t.a == o && t.b == p)); }) > 0;
+            word_[p][o] = 0;
+            if (word || pact) released_[p] |= bit(o);
+        }
         if (a.lonely.has(p)) for (int o = 0; o < n; ++o) if (others.has(o)) treaties_.push_back({0, int8_t(p), int8_t(o), last_.day});
     }
 }
