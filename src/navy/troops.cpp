@@ -163,8 +163,9 @@ void Navy::risk(const Lift& l, Passage_& r, const Shore& s) const {
 }
 
 // The form is the rules' own: warships come from the harbours near the way, aircraft strike by day once they know of it, and off the shore it goes on until everybody is on land. The numbers were set by what came of seven landings of
-// October 1939, six times each (docs/landings.md): what an hour beside his harbours costs, the more the stronger he is in that sea; what three days off a shore cost where his fleet has more than four ninths of all ships there; and
-// twice the hits of aircraft that a group of the usual readiness brings, for a group at rest flies with all it has. The same landing may cost half of it or twice as much.
+// October 1939, six times each (docs/landings.md): what an hour beside his harbours costs, the more the stronger he is in that sea; what three days off a shore cost where his fleet has more than four ninths of all ships there, which
+// grows with the square of what is at home near that shore, for from a great harbour they come every night; and more hits of aircraft than a group of the usual readiness brings, for a group at rest flies with all it has. Aircraft sink so
+// many ships an hour, however few are left. The same landing may cost half of it or twice as much.
 Navy::Toll Navy::toll(const Lift& l, const Passage_& r, int together, const Shore& s) const {
     Toll t;
     if (r.way.size() < 2 || !r.ships) return t;
@@ -184,9 +185,10 @@ Navy::Toll Navy::toll(const Lift& l, const Passage_& r, int together, const Shor
         const double free = 1 - s.cover(l.nation, p);
         for (auto& g : wings) if (s.enemies(g.nation, l.nation) && apart(g.at, p) < g.reach * 1000.0 && overland(s, g.nation, g.at, p) <= kDeep)
             known += (1 - known) * 0.04 * 0.7 / 8, v += 0.25 * 0.7 / 8 * (std::min<int>(g.planes, 18) / 3) * (g.dive ? 0.20 : 0.10) * g.quality / 100.0 * free * (l.storm ? 0.35 : 0.6);
-        return 2 * v * each * known / r.ships;
+        return 3.2 * v * each * known / r.ships;
     };
-    auto lose = [&](double rate, double dead, double taken) { const double part = left * (1 - std::exp(-rate)); left -= part, t.dead += part * aboard_ * dead, t.taken += part * aboard_ * taken; };
+    auto gone_ = [&](double part, double dead, double taken) { part = std::min(part, left), left -= part, t.dead += part * aboard_ * dead, t.taken += part * aboard_ * taken; };
+    auto lose = [&](double rate, double dead, double taken) { gone_(left * (1 - std::exp(-rate)), dead, taken); };
     const auto [mine, theirs] = rules(l.nation, r.way, s);
     const double stronger = theirs / std::max(1.0, theirs + mine), hourly = 11.4 * kMile;
     int h = r.sails;
@@ -197,7 +199,7 @@ Navy::Toll Navy::toll(const Lift& l, const Passage_& r, int together, const Shor
         for (; next < at + d; next += hourly, ++h) {
             const double k = (next - at) / std::max(1.0, d);
             const Point p{int32_t(a.x + (b.x - a.x) * k), int32_t(a.y + (b.y - a.y) * k)};
-            lose(hits(p, h), 1 - kRescued, 0), lose(3.2e-5 * near(p) * (0.5 + 3 * std::max(0.0, stronger - 0.4)), 1 - kRescued, kRescued - kUnderGuns);
+            gone_(hits(p, h), 1 - kRescued, 0), lose(0.8e-5 * near(p) * (0.5 + 3 * std::max(0.0, stronger - 0.4)), 1 - kRescued, kRescued - kUnderGuns);
         }
         at += d;
     }
@@ -205,8 +207,8 @@ Navy::Toll Navy::toll(const Lift& l, const Passage_& r, int together, const Shor
     if (l.shore) {
         known = 1;
         const int stay = std::max(1, r.lands - h);
-        const double guns = 0.65 * std::clamp((stronger - 0.45) / 0.3, 0.0, 1.0) * (1 + near(r.way.back()) / 600) / stay;
-        for (int n = 0; n < stay; ++n, ++h) aboard_ = 1 - double(n) / stay, lose(hits(r.way.back(), h), 1 - kRescued, 0), lose(guns, 1 - kRescued, kRescued - kUnderGuns);
+        const double home = near(r.way.back()) / 400, guns = std::clamp((stronger - 0.45) / 0.3, 0.0, 1.0) * (0.35 + 1.5 * home * home) / stay;
+        for (int n = 0; n < stay; ++n, ++h) aboard_ = 1 - double(n) / stay, gone_(hits(r.way.back(), h), 1 - kRescued, 0), lose(guns, 1 - kRescued, kRescued - kUnderGuns);
     }
     t.ships = 1 - left;
     return t;

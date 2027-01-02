@@ -5,6 +5,7 @@
 #include "navy/navy.hpp"
 #include <bit>
 #include <cmath>
+#include <map>
 
 namespace navy {
 namespace {
@@ -298,7 +299,19 @@ double Navy::farther(int port, Point p, uint64_t shut) const {
     return i->second = d;
 }
 
+// Who can hold off what waits for troops at the end of their way: whoever is at war with the enemy whose ships are at home nearest to it. Britain's men off Palermo had French battleships beside them, France was at peace
+// with Italy, and motor torpedo boats sank all thirty steamers under their guns.
+uint8_t Navy::waiting(const Shore& s, const Voyage& v) const {
+    const Point end = v.to >= 0 ? book->ports[size_t(v.to)].at : v.what.to;
+    double least = 1e18;
+    uint8_t who = 0;
+    for (auto& q : squadrons) if (!q.ships.empty() && q.station < 0 && q.home >= 0 && s.enemies(v.what.nation, q.nation)) if (const double d = apart(book->ports[size_t(q.home)].at, end); d < least) least = d, who = q.nation;
+    return who;
+}
 void Navy::escorts(const Shore& s) {
+    std::map<int32_t, uint8_t> foe;                             // [voyage]: waiting()
+    for (auto& v : voyages) if (v.leg <= Voyage::Sailing) foe[v.id] = waiting(s, v);
+    auto fights = [&](uint8_t nation, int32_t voyage) { const auto f = foe.find(voyage); return f == foe.end() || !f->second || s.enemies(nation, f->second); };
     // Finds one more squadron for a convoy that needs it: ours, idle, sound, the nearest; sloops and old destroyers before the fleet's. only: of that fleet, whose order it is.
     auto send = [&](const Convoy& c, const uint8_t (&nations)[2], int most, double near, int only = -1) {
         int has = 0;
@@ -317,7 +330,7 @@ void Navy::escorts(const Shore& s) {
             bool ours = false;
             const bool own = only < 0 && idle(s, q);            // without an order for it: with the ships of his own country
             for (uint8_t o : nations) ours |= o && s.war(q.nation) && (own ? q.nation == o : s.allied(q.nation, o));
-            if (!ours || miles(q) < 900) continue;
+            if (!ours || miles(q) < 900 || (c.route == kTroops && !fights(q.nation, int32_t(c.number)))) continue;
             bool sound = true;
             for (int i : q.ships) sound &= !ships[size_t(i)].fit() || (ships[size_t(i)].hull > 800 && ships[size_t(i)].engine > 750);
             if (const double d = apart(book->ports[size_t(q.port)].at, meet) + (q.kind == Kind::Escort ? 0 : knots(q, true) > 35 ? 180000 : 60000); sound && d < far) some.push_back({d, j});
@@ -355,7 +368,7 @@ void Navy::escorts(const Shore& s) {
         std::vector<With> with;
         double all = 0;
         auto great = [&](const Squadron& q) { return q.fleet == int(i) && q.kind <= Kind::Cruiser && !q.ships.empty() && q.station < 0; };
-        for (auto& v : voyages) if (s.allied(f.nation, v.what.nation) && v.leg <= Voyage::Sailing && !v.home && (f.order.where.has(v.what.to, 40000) || (v.to >= 0 && f.order.where.has(book->ports[size_t(v.to)].at, 40000)))) {
+        for (auto& v : voyages) if (s.allied(f.nation, v.what.nation) && fights(f.nation, v.id) && v.leg <= Voyage::Sailing && !v.home && (f.order.where.has(v.what.to, 40000) || (v.to >= 0 && f.order.where.has(book->ports[size_t(v.to)].at, 40000)))) {
             double has = 0;
             for (auto& q : squadrons) if (great(q) && q.task.order == Order::Escort && q.task.squadron == code({kTroops, v.id, false})) has += strength(q);
             with.push_back({has, &v}), all += has;
@@ -370,13 +383,17 @@ void Navy::escorts(const Shore& s) {
         std::stable_sort(idle_.begin(), idle_.end(), [&](int a, int b) { return strength(squadrons[size_t(a)]) > strength(squadrons[size_t(b)]); });
         for (int k : idle_) {
             Squadron& q = squadrons[size_t(k)];
-            auto& least = *std::min_element(with.begin(), with.end(), [](auto& a, auto& b) { return a.has < b.has; });
-            least.has += strength(q);                           // it is meant for these, and waits if they do not sail yet
-            const Voyage& v = *least.v;
+            // The one that has least, of those it can still come up with: a battleship at Scapa Flow was counted for a convoy that was past Gibraltar, so that it had nobody.
+            With* least = nullptr;
+            for (auto& w : with) {
+                const Pose m = station({kTroops, w.v->id, false}, std::clamp(made({kTroops, w.v->id, false}, hour + 24), 0.0, w.v->line.length), 0);
+                if (apart(book->ports[size_t(q.port)].at, {int32_t(m.x), int32_t(m.y)}) <= 1600000 && (!least || w.has < least->has)) least = &w;
+            }
+            if (!least) continue;
+            least->has += strength(q);                          // it is meant for these, and waits if they do not sail yet
+            const Voyage& v = *least->v;
             if (v.leg != Voyage::Sailing && !(v.leg == Voyage::Loading && v.sails - hour <= 48)) continue;
             const Convoy c{kTroops, v.id, false};
-            const Pose m = station(c, std::clamp(made(c, hour + 24), 0.0, v.line.length), 0);
-            if (apart(book->ports[size_t(q.port)].at, {int32_t(m.x), int32_t(m.y)}) > 1600000) continue;
             q.task = {}, q.task.order = Order::Escort, q.task.squadron = code(c), q.why = int16_t(Why::Land), q.task.from = 1;
         }
     }

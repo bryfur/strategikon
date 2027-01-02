@@ -5,6 +5,7 @@
 #include "navy/navy.hpp"
 #include <bit>
 #include <cmath>
+#include <map>
 
 namespace navy {
 #ifdef STRATEGIKON_TRADE_PROFILE
@@ -58,6 +59,9 @@ void Navy::tradeRoutes(const Shore& s) {
     if (hour % 24 == 0 || hour == s.first()) {
         std::erase_if(gone, [&](const Gone& g) { return hour - g.hour > 24 * 40; });
         const int month = calendar::dateOf(hour / 24).month - 1;
+        // Who is only about to go to war stops nobody's ships yet: Antwerp's for Hamburg were kept away by the Royal Navy on 1 September 1939, two days before Britain was at war.
+        std::map<std::pair<int, int>, double> yet;              // [country, basin]: what stands against it there and is not at war with it
+        for (int n = 1; n < here_ && size_t(n) < needs_.size(); ++n) if (s.threats[size_t(n)]) for (auto& q : squadrons) if (q.station < 0 && q.home >= 0 && !q.ships.empty() && s.threats[size_t(n)].has(q.nation)) if (const int b = book->basin(book->ports[size_t(q.home)].at); b >= 0) yet[{n, b}] += strength(q);
         for (size_t k = 0; k < book->routes.size(); ++k) {
             const Route& r = book->routes[k];
             Traffic& t = traffic[k];
@@ -77,7 +81,9 @@ void Navy::tradeRoutes(const Shore& s) {
                     if (b < 0 || needs_.empty() || exemptBasin(book->basins[size_t(b)].name)) continue;
                     double mine = 20;
                     if (now[e] < shared_.size() && size_t(b) < shared_[now[e]].mine.size()) mine += shared_[now[e]].mine[size_t(b)];
-                    worst = std::max(worst, needs_[now[e]][size_t(b)] / (needs_[now[e]][size_t(b)] + mine));
+                    const auto not_ = yet.find({now[e], b});
+                    const double his = std::max(0.0, needs_[now[e]][size_t(b)] - (not_ == yet.end() ? 0 : not_->second));
+                    worst = std::max(worst, his / (his + mine));
                 }
                 if (worst > 0.6 && !sheltered(r.id)) stop(int(1000 * std::max(0.05, (1 - worst) * 0.5)), Stop::Blockade);
                 // Ships stay in port for the first days, until convoys are formed and orders are out.

@@ -708,6 +708,7 @@ private:
     static Convoy convoy(int32_t code) { const int v = -code - 2; return {v % 128, v / 256, (v / 128) % 2 == 1}; }
     bool guarded(const Convoy& c, double hours) const;          // is it where escorts go along
     void escorts(const Shore& s);                               // finds some for the convoys that need them
+    uint8_t waiting(const Shore& s, const Voyage& v) const;     // the enemy whose ships are at home nearest to where those troops are going; 0: nobody
     void lend(const Shore& s);                                  // of Shore::still: a great ship to go with a convoy near which a raider has been reported
     bool shepherd(const Shore& s, int q);                       // their hour, if they are to keep station on a convoy: false when it goes its own way there
     std::vector<std::vector<int32_t>> needs_;                   // [nation][sea]: the enemy's strength at home there, looked at twice a day
