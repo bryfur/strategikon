@@ -138,6 +138,7 @@ void World::openTunnels(const std::string& path) {
         for (double y = std::floor(std::min(y0, y1) / 4096) * 4096; y <= std::max(y0, y1); y += 4096) for (double x = std::floor(std::min(x0, x1) / 4096) * 4096; x <= std::max(x0, x1); x += 4096) if (close.count(wide(x + 2048, y + 2048))) return false;
         return true;
     };
+    Beside beside;
     for (auto& d : detail_) for (auto& square : d.squares) for (size_t i = 0, n = square.size(); i < n; ++i) {
         const Segment s = square[i];
         if (s.kind != Rail) continue;
@@ -147,7 +148,7 @@ void World::openTunnels(const std::string& path) {
         int from = -1, under = 0;
         std::vector<std::pair<int, int>> seen;
         for (int j = 0; j <= k; ++j) {
-            const bool is = j < k && !sunk(x + dx * (j + 0.5) / k, y + dy * (j + 0.5) / k, dx, dy);
+            const bool is = j < k && !sunk(x + dx * (j + 0.5) / k, y + dy * (j + 0.5) / k, dx, dy, beside);
             under += j < k && !is;
             if (is && from < 0) from = j;
             else if (!is && from >= 0) seen.push_back({from, j}), from = -1;
@@ -157,17 +158,23 @@ void World::openTunnels(const std::string& path) {
         for (auto [a, c] : seen) square.push_back({int32_t(std::lround(s.x0 + dx * 10 * a / k)), int32_t(std::lround(s.y0 + dy * 10 * a / k)), int32_t(std::lround(s.x0 + dx * 10 * c / k)), int32_t(std::lround(s.y0 + dy * 10 * c / k)), kSeen, s.rank});
     }
 }
-bool World::sunk(double x, double y, double dx, double dy) const {
-    const int cx = int(std::floor(x / 256)), cy = int(std::floor(y / 256));
+bool World::sunk(double x, double y, double dx, double dy, Beside& b) const {
+    if (const int cx = int(std::floor(x / 256)), cy = int(std::floor(y / 256)); cx != b.x || cy != b.y) {
+        b.x = cx, b.y = cy, b.many = 0;
+        for (int j = cy - 1; j <= cy + 1; ++j) for (int i = cx - 1; i <= cx + 1; ++i) if (const auto it = tunnels_.find(uint64_t(uint32_t(i)) << 32 | uint32_t(j)); it != tunnels_.end()) b.of[b.many++] = &it->second;
+    }
+    if (!b.many) return false;
     const double px = x - left, py = y - kY0, len = std::hypot(dx, dy) + 1e-9;
-    for (int j = cy - 1; j <= cy + 1; ++j) for (int i = cx - 1; i <= cx + 1; ++i) if (const auto it = tunnels_.find(uint64_t(uint32_t(i)) << 32 | uint32_t(j)); it != tunnels_.end()) for (auto& t : it->second) {
-        const double tx = double(t[2]) - t[0], ty = double(t[3]) - t[1], l2 = tx * tx + ty * ty + 1e-9, k = std::clamp(((px - t[0]) * tx + (py - t[1]) * ty) / l2, 0.0, 1.0);
-        if (std::hypot(px - t[0] - k * tx, py - t[1] - k * ty) < 40 && std::fabs(tx * dx + ty * dy) > 0.8 * len * std::sqrt(l2)) return true;
+    for (int k = 0; k < b.many; ++k) for (auto& t : *b.of[k]) {
+        if (const double ex = px - t[0], ey = py - t[1]; ex * ex + ey * ey > 170.0 * 170) continue;         // a piece is 128 metres long at most
+        const double tx = double(t[2]) - t[0], ty = double(t[3]) - t[1], l2 = tx * tx + ty * ty + 1e-9, at = std::clamp(((px - t[0]) * tx + (py - t[1]) * ty) / l2, 0.0, 1.0);
+        if (std::hypot(px - t[0] - at * tx, py - t[1] - at * ty) < 40 && std::fabs(tx * dx + ty * dy) > 0.8 * len * std::sqrt(l2)) return true;
     }
     return false;
 }
 void World::sink(Chunk& c) const {
     std::vector<Line> out;
+    Beside beside;
     for (auto& l : c.lines) {
         if (l.kind != Rail) { out.push_back(std::move(l)); continue; }
         Line now;
@@ -180,11 +187,11 @@ void World::sink(Chunk& c) const {
             const double x = l.xy[2 * i], y = l.xy[2 * i + 1], dx = l.xy[2 * i + 2] - x, dy = l.xy[2 * i + 3] - y;
             const int k = std::max(1, int(std::hypot(dx, dy) / 25));
             for (int j = 0; j < k; ++j) {
-                if (sunk(x + dx * (j + 0.5) / k, y + dy * (j + 0.5) / k, dx, dy)) { end(); continue; }
+                if (sunk(x + dx * (j + 0.5) / k, y + dy * (j + 0.5) / k, dx, dy, beside)) { end(); continue; }
                 auto put = [&](double f) { now.xy.push_back(x + dx * f), now.xy.push_back(y + dy * f); if (deep) now.z.push_back(float(l.z[i] + (l.z[i + 1] - l.z[i]) * f)); };
                 if (!now.size()) put(double(j) / k), now.start = l.start + float(along + std::hypot(dx, dy) * j / k);
                 if (j == k - 1) put(1);
-                else if (sunk(x + dx * (j + 1.5) / k, y + dy * (j + 1.5) / k, dx, dy)) put(double(j + 1) / k);
+                else if (sunk(x + dx * (j + 1.5) / k, y + dy * (j + 1.5) / k, dx, dy, beside)) put(double(j + 1) / k);
             }
             along += std::hypot(dx, dy);
         }
@@ -195,7 +202,7 @@ void World::sink(Chunk& c) const {
         if (o.kind == CrossingKind::RoadBridge) return false;
         bool rail = false;
         for (auto& l : c.lines) if (l.kind == Rail && distance(l, o.x, o.y) < 15) { rail = true; break; }
-        return !rail && (sunk(o.x, o.y, 1, 0) || sunk(o.x, o.y, 0, 1) || sunk(o.x, o.y, 1, 1) || sunk(o.x, o.y, 1, -1));
+        return !rail && (sunk(o.x, o.y, 1, 0, beside) || sunk(o.x, o.y, 0, 1, beside) || sunk(o.x, o.y, 1, 1, beside) || sunk(o.x, o.y, 1, -1, beside));
     });
 }
 void World::add(const void* data, size_t bytes) {

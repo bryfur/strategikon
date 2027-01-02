@@ -1,11 +1,17 @@
 #include "source.hpp"
 #include "less.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
 namespace map {
 std::vector<uint8_t> readWhole(const std::string& path) {
-    auto get = [](const std::string& p) { std::ifstream f(p, std::ios::binary); return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {}); };
+    auto get = [](const std::string& p) {                       // at once: byte by byte the map's six megabytes were a tenth of a second in a browser
+        std::ifstream f(p, std::ios::binary | std::ios::ate);
+        std::vector<uint8_t> b(f ? size_t(std::max<std::streamoff>(0, f.tellg())) : 0);
+        if (!b.empty() && (f.seekg(0), !f.read(reinterpret_cast<char*>(b.data()), std::streamsize(b.size())))) b.clear();
+        return b;
+    };
     std::vector<uint8_t> b = get(path), out;
     if (b.empty() && !less::restore(get(path + ".less"), out)) out.clear();
     return b.empty() ? out : b;

@@ -373,7 +373,8 @@ private:
     // Railways in tunnels: europe's rail-tunnels.lin, asia-tunnels.lin (tools/map/tunnels.cpp). They stay railways to the war, but nothing of them is drawn or dug. By cells of 256 m: pieces x0 y0 x1 y1, metres.
     std::unordered_map<uint64_t, std::vector<std::array<float, 4>>> tunnels_;
     void openTunnels(const std::string& path);
-    bool sunk(double x, double y, double dx, double dy) const;                                          // does a railway through here in this direction run under ground
+    struct Beside { int x = INT32_MIN, y = 0, many = 0; const std::vector<std::array<float, 4>>* of[9]; };       // the tunnels round the last place that sunk() was asked about: the next one is mostly there too
+    bool sunk(double x, double y, double dx, double dy, Beside& b) const;                               // does a railway through here in this direction run under ground
     void sink(Chunk& c) const;
     bool mixed_ = false;                                        // the terrain is finer in some blocks than in others: a further chart's
     const Entry* above(int64_t x, int64_t y) const;             // a finest tile that is stored one level coarser only: that one
@@ -511,7 +512,7 @@ private:
     mutable std::unordered_map<uint64_t, std::pair<std::shared_ptr<const Chunk>, std::list<uint64_t>::iterator>> netCache_;
     std::vector<Line> rails_;
     bool openChart(const std::string& vectors, std::string& error);         // a further chart of the world, all from its own files and data/world
-    void openSouth(const std::string& dir);     // the land between 20 and 34 N: whose it is, by the globe's table; borders, railways, roads, ports and airfields by data/world
+    void openSouth();                           // the land between 20 and 34 N: whose it is, by the globe's table; borders, railways, roads, ports and airfields by data/world
     void southTowns();                          // before the places are sorted
     std::vector<uint8_t> southern_;             // countries that hold land there
     Bridge shape(const Chunk& c, const Crossing& o) const;
