@@ -87,6 +87,7 @@ struct Gpu::Impl {
     wgpu::BindGroupLayout bufferSet[kBuffers + 1];
     std::map<std::string, wgpu::BindGroupLayout> textureSets;       // by the kinds of their images
     std::map<std::vector<WGPUBindGroupLayout>, wgpu::PipelineLayout> layouts;
+    std::map<const void*, wgpu::ShaderModule> modules;              // by their text: the land's is 230 kB, read and checked anew for each pipeline
     std::map<std::vector<void*>, wgpu::BindGroup> groups;           // of buffers used together
     wgpu::BindGroup common, empty;
     std::vector<wgpu::Texture> oldTextures;             // to free after this frame; the rest goes with its last user
@@ -191,7 +192,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
         i.device = std::move(d);
     }));
 #endif
-    i.queue = i.device.GetQueue();
+    i.queue = i.device.GetQueue(), costly = true;
 #ifndef __EMSCRIPTEN__
     if (validate) for (auto& [f, n] : {std::pair{wgpu::FeatureName::Float32Filterable, "float32-filterable"}, {wgpu::FeatureName::RG11B10UfloatRenderable, "rg11b10ufloat-renderable"}, {wgpu::FeatureName::TextureCompressionBC, "texture-compression-bc"}, {wgpu::FeatureName::TimestampQuery, "timestamp-query"}})
         fprintf(stderr, "%s: %s %s\n", name.c_str(), i.device.HasFeature(f) ? "has" : "has NO", n);
@@ -458,11 +459,15 @@ Pipeline Gpu::pipeline(const PipelineInfo& p) {
     Impl& i = *i_;
     wgpu::ShaderModule m[2];
     for (int k = 0; k < (p.frag.bytes ? 2 : 1); ++k) {
-        wgpu::ShaderSourceWGSL s;
-        s.code = static_cast<const char*>((k ? p.frag : p.vert).code);
-        wgpu::ShaderModuleDescriptor d;
-        d.nextInChain = &s;
-        m[k] = i.device.CreateShaderModule(&d);
+        const void* text = (k ? p.frag : p.vert).code;
+        if (auto& known = i.modules[text]; known) m[k] = known;
+        else {
+            wgpu::ShaderSourceWGSL s;
+            s.code = static_cast<const char*>(text);
+            wgpu::ShaderModuleDescriptor d;
+            d.nextInChain = &s;
+            m[k] = known = i.device.CreateShaderModule(&d);
+        }
     }
     if (!i.bufferSet[p.buffers]) {
         std::vector<wgpu::BindGroupLayoutEntry> e(size_t(p.buffers));

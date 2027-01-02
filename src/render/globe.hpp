@@ -77,7 +77,7 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     struct Come { uint32_t chunk; std::vector<uint8_t> bytes; };
-    bool isFine(const map::Globe::Chunk& c) const;
+    int turnOf(int k, const map::Globe::Chunk& c) const;
     std::deque<Come> come_;
     size_t done_ = 0, wanted_ = 0, coarse_ = 0;
     std::atomic<bool> stop_ = false, lost_ = false;

@@ -134,6 +134,7 @@ public:
     uint32_t mostLayers = 256;                          // in an image
     uint64_t mostBytes = 1ull << 27;                    // in a buffer that shaders read
     bool aside = false;                                 // pipeline() may be called by another thread than the one that draws
+    bool costly = false;                                // a pipeline may hold up every picture for seconds, the window's too: all are made before the first one, and as few as can be
     bool bc7 = false;                                   // it can read Format::Bc7 and Bc7S; without, no such image may be made
     static constexpr size_t kConstants = 64;
 

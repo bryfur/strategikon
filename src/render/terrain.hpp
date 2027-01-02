@@ -76,7 +76,7 @@ public:
     // Where the finest tile loaded at a place lies in the land's textures: its layer, south-west corner on the map and side, metres.
     struct Under { uint32_t layer = 0; double x = 0, y = 0; float size = 0; };
     bool under(double x, double y, Under& u) const;
-    bool settled() const { return pending_ == 0 && fading_ == 0 && (globe.settled() || !globe.there()) && bridges_.settled() && (frame.dist > 9000 || earth.done()); }     // everything wanted is in
+    bool settled() const { return !late_ && pending_ == 0 && fading_ == 0 && (globe.settled() || !globe.there()) && bridges_.settled() && (frame.dist > 9000 || earth.done()); }     // everything wanted is in
 
     FrameData frame{};
     render::Trodden trodden;                        // what has been driven or dug over close to the eye
@@ -149,10 +149,11 @@ private:
     map::World* world_ = nullptr;                   // the one of the chart that is drawn
     std::shared_ptr<map::World> worlds_[map::kCharts];         // under mutex_ for whoever reads tiles
     int chart_ = 0;
+    bool late_ = false;                             // its files are, but not yet its shaders
     bool away_ = false;                             // the camera is on a chart whose files are not open: the globe alone is there
-    struct Sheet { Image owners, lands; Buffer countries; Textures set; uint32_t seen = 0; };       // seen: World::ownerChanges() it stands at
+    struct Sheet { Image owners, lands; Buffer countries; Textures set; uint32_t seen = 0, laid = 0; map::World::Box old; };       // seen: World::ownerChanges() it stands at; laid: rows of `lands` on the card; old: what of `owners` is still to go there
     Sheet sheets_[map::kCharts];
-    void sheet(map::World& world);
+    void sheet(map::World& world);                 // empty: lay() fills it
     Bridges bridges_;
     render::Models* models_ = nullptr;
     const render::Planting* planting_[map::kCharts] = {};      // under mutex_ for whoever reads tiles
@@ -179,6 +180,9 @@ private:
     Textures sunless_;
     // The ground's shader for one chart, cut to what can show at a distance. ground, over: everything; pixels wider than 2.8 metres; wider than 20.
     struct Ground { Pipeline near, nearDug, dug, ground[3], over[3]; } grounds_[2];       // Europe, Asia
+    int shaded(int chart) const { return chart && !gpu_->costly; }               // which of the two; in a browser both charts have the one that can do everything
+    bool lay(map::World& world, size_t most);
+    static constexpr size_t kLay = 8 << 20;             // bytes of it a picture
     void grounds(int chart);
     void makeGround(Ground& c, PipelineInfo p, bool rice);
     std::future<void> farGround_;                        // Asia's: compiled by the driver behind the title, which takes seconds the first time. Without this the picture stood still on the first way there
