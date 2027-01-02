@@ -13,7 +13,7 @@ struct Table {
     std::vector<std::string> columns;
     std::vector<std::vector<std::string>> rows;
     std::vector<int> line;
-    bool read(const std::string& path, std::string& error, strategikon::Need need = strategikon::Must) {          // May: it is no fault if there is none
+    bool read(const std::string& path, std::string& error, strategikon::Need need = strategikon::Ours) {          // Ours: it is no fault if there is none, unless it was there when the program was built
         *this = {};
         strategikon::File in(path, need);
         if (!in) { error = in.why; return false; }

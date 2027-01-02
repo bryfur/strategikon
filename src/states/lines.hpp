@@ -8,7 +8,7 @@ namespace states {
 struct Line { std::string word, rest; int number; };
 inline bool lines(const std::string& file, std::vector<Line>& out) {
     out.clear();
-    strategikon::File in(file);
+    strategikon::File in(file, strategikon::Ours);
     if (!in) return false;
     std::string s;
     for (int n = 1; std::getline(in, s); ++n) {

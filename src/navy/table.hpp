@@ -20,7 +20,7 @@ struct Table {
     std::map<std::string, size_t> column;
     std::vector<std::vector<std::string>> rows;
     bool read(const std::string& path) {
-        strategikon::File f(path);
+        strategikon::File f(path, strategikon::Ours);
         for (std::string l; std::getline(f, l);) {
             if (!l.empty() && l.back() == '\r') l.pop_back();
             if (l.empty() || l[0] == '#') continue;
