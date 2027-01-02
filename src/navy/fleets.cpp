@@ -333,12 +333,69 @@ void Navy::assign(int fleet, const Standing& o, bool his) {
         if (!his && f.held) return;
         if (!(f.order == o)) f.since = n.hour, f.count = {};
         f.order = o, f.held = his || f.held;
+        if (his) f.left = false;
         // Who has a word of its own from the player keeps it; the others look at the new order at once, those in harbour when they are ready.
         for (size_t k = 0; k < n.squadrons.size(); ++k) if (Squadron& q = n.squadrons[k]; q.fleet == fleet && !q.held && q.nextIn >= 0 && q.next.order != Order::Move) q.nextIn = -1;
     });
 }
 void Navy::leave(int fleet) {
-    if (fleet >= 0 && size_t(fleet) < fleets.size()) both([&](Navy& n) { Fleet& f = n.fleets[size_t(fleet)]; f.order = {}, f.held = false, f.since = -1, f.count = {}; });
+    if (fleet >= 0 && size_t(fleet) < fleets.size()) both([&](Navy& n) { Fleet& f = n.fleets[size_t(fleet)]; f.order = {}, f.held = false, f.left = true, f.since = -1, f.count = {}; });
+}
+void Navy::recall(int fleet) {
+    if (fleet < 0 || size_t(fleet) >= fleets.size()) return;
+    both([&](Navy& n) {
+        Fleet& f = n.fleets[size_t(fleet)];
+        f.order = {}, f.held = f.left = false, f.since = -1, f.count = {};
+        for (size_t k = 0; k < n.squadrons.size(); ++k) if (Squadron& q = n.squadrons[k]; q.fleet == fleet && !q.held && !q.ships.empty()) {
+            if (q.task.order == Order::Move || q.task.order == Order::Escape || (q.task.order == Order::Escort && q.task.squadron < -1)) continue;         // to another harbour; or with a convoy, which is not left alone
+            if (q.nextIn >= 0 && q.next.order != Order::Move && q.next.order != Order::Escape) q.nextIn = -1;
+            if (q.sea() && q.task.order != Order::Stay) n.set(int(k), {}, Why::Player, 0);
+        }
+    });
+}
+
+// ---- What each squadron does without an order, where nobody sails unasked -------------------------------------
+// With convoys and troops escorts() sends it. Here: an enemy who comes near its own harbour is met, by small ships and cruisers, at odds that suffice, and mines off that coast are swept; what it was about elsewhere ends. Submarines that are out stay where they are and
+// let everybody pass, as they did in the last days of August 1939: at home they would be a week from where he may want them.
+void Navy::watch(const Shore& s, int k, int hull, int engine) {
+    constexpr double kWaters = 45000;                           // how far from its harbour that goes [ours]
+    Squadron& q = squadrons[size_t(k)];
+    const Port& home = book->ports[size_t(q.home)];
+    const Point mouth = home.lane.empty() ? home.at : home.lane.front(), here = q.port >= 0 ? book->ports[size_t(q.port)].at : along(q, q.gone);
+    int asw = 0;
+    for (int i : q.ships) if (ships[size_t(i)].fit()) asw += book->classes[size_t(ships[size_t(i)].type)].asw;
+    const bool small = q.kind == Kind::Destroyer || q.kind == Kind::Escort || q.kind == Kind::TorpedoBoat, fights = q.kind == Kind::Destroyer || q.kind == Kind::TorpedoBoat || q.kind == Kind::FastBoat || q.kind == Kind::Cruiser;
+    const Sight* best = nullptr;
+    double near = kWaters;
+    const auto& files = known[q.nation];
+    if ((small || fights) && hull > 700 && engine > 650 && (q.port < 0 || hour >= q.rest) && apart(here, mouth) < 4 * kWaters) for (size_t i = 0; i < files.size() && i < squadrons.size(); ++i) {
+        const Sight& x = files[i];
+        if (x.hour < 0 || hour - x.hour > 6 || (x.flags & Sight::Port) || !s.enemies(q.nation, squadrons[i].nation)) continue;
+        const bool boat = Kind(x.kind) == Kind::Submarine;
+        if (boat ? !small || !asw : !fights || strength(q) < 0.9 * kLooks[std::min<int>(x.kind, 13)] * std::max<int>(1, x.ships)) continue;
+        if (const double d = apart(mouth, x.at); d < near) near = d, best = &x;
+    }
+    if (best) {
+        Task t;
+        t.order = Kind(best->kind) == Kind::Submarine ? Order::Hunt : Order::Patrol, t.at = best->at, t.reach = 12000;
+        if (q.task.order != t.order || apart(q.task.at, t.at) > 6000) set(k, t, Why::Home, q.sea() ? 0 : 1);
+        return;
+    }
+    // Mines before his own coast are swept: that is no attack, and without it three times as many of his ships went down in the winter of 1939.
+    if (q.kind == Kind::Minesweeper && hull > 700 && engine > 650 && (q.port < 0 || hour >= q.rest)) {
+        const Mines* field = nullptr;
+        double off = 370000;                                    // as far as the staffs send them from there
+        for (auto& m : mines) if (m.left > 0 && m.known.has(q.nation) && s.enemies(q.nation, m.nation) && !unswept(m)) if (const double d = apart(mouth, m.a); d < off) off = d, field = &m;
+        if (field) {
+            Task t;
+            t.order = Order::Sweep, t.at = {(field->a.x + field->b.x) / 2, (field->a.y + field->b.y) / 2}, t.reach = 8000;
+            if (q.task.order != t.order || apart(q.task.at, t.at) > 6000) set(k, t, Why::Mines, 1);
+            return;
+        }
+    }
+    if (q.port >= 0) q.task = {}, q.why = int16_t(Why::Home);
+    else if (q.kind == Kind::Submarine && (q.task.order == Order::Patrol || q.task.order == Order::Raid)) q.task.order = Order::Train;
+    else if (q.task.order != Order::Stay && !(q.kind == Kind::Submarine && q.task.order == Order::Train)) set(k, {}, Why::Home, 0);
 }
 
 // ---- What each squadron does within it ------------------------------------------------------------------------
@@ -606,7 +663,7 @@ std::vector<Navy::Advice> Navy::counsel(uint8_t nation, const Shore& s) const {
     std::vector<std::pair<double, Advice>> all;
     const bool war = s.war(nation);
     std::vector<uint8_t> taken(fleets.size());
-    for (size_t i = 0; i < fleets.size(); ++i) taken[i] = fleets[i].nation != nation || fleets[i].order.what != Charge::None;
+    for (size_t i = 0; i < fleets.size(); ++i) taken[i] = fleets[i].nation != nation || fleets[i].order.what != Charge::None || (nation == s.still && fleets[i].left);
     // A sea behind narrows (basins.tsv) is for those who have their harbour in it, as for the staffs: nobody is told to send the Home Fleet into the Baltic.
     auto shutOut = [&](int fleet, const Waters& w) {
         const int there = book->basin(w.middle());

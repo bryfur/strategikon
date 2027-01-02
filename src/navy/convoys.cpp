@@ -315,7 +315,8 @@ void Navy::escorts(const Shore& s) {
             if (q.held || q.port < 0 || q.task.order != Order::Stay || q.nextIn >= 0 || hour < q.rest || !(q.kind == Kind::Escort || q.kind == Kind::Destroyer || q.kind == Kind::TorpedoBoat) || !fit(q) || knots(q, true) < 14) continue;
             if (only >= 0 ? q.fleet != only : charged(q) && charged(q)->order.what != Charge::Convoys && !(charged(q)->order.what == Charge::Landing && c.route == kTroops)) continue;       // it has something else to do
             bool ours = false;
-            for (uint8_t o : nations) ours |= o && s.war(q.nation) && s.allied(q.nation, o);
+            const bool own = only < 0 && idle(s, q);            // without an order for it: with the ships of his own country
+            for (uint8_t o : nations) ours |= o && s.war(q.nation) && (own ? q.nation == o : s.allied(q.nation, o));
             if (!ours || miles(q) < 900) continue;
             bool sound = true;
             for (int i : q.ships) sound &= !ships[size_t(i)].fit() || (ships[size_t(i)].hull > 800 && ships[size_t(i)].engine > 750);
@@ -519,6 +520,7 @@ void Navy::prowl(const Shore& s) {
     // Mines from the air: a few seaplanes in some nights, against the harbours within their reach. Some 70 mines in the last ten days of November 1939.
     for (int k = 0; k < int(flights.size()); ++k) {
         Flight& f = flights[size_t(k)];
+        if (f.nation == s.still && std::none_of(fleets.begin(), fleets.end(), [&](const Fleet& o) { return o.nation == f.nation && (o.left || o.order.what == Charge::Lay); })) continue;         // nor do they lay any unasked
         if (hour % 24 != 22 || f.planes < 3 || !s.war(f.nation) || !does(f.nation, Conduct::AirMines) || s.enemies(f.nation, s.owner(f.at)) || lot(-1000 - k, 135, hour / 24) > 0.10f || sight(f.at, hour) < 5000) continue;
         int best = -1;
         double v = 0;

@@ -95,7 +95,8 @@ void Navy::think(const Shore& s, int k) {
     if (q.task.order == Order::Escape || q.task.order == Order::Move) return;
     // A submarine of a navy that is all but beaten in its sea does not come home when the great harbour is gone, or when it is badly hurt: it
     // tries to reach a friend, or puts in with a neutral while it still can.
-    if (war && q.kind == Kind::Submarine && q.war >= 0 && hour - q.war > (q.sea() ? 96 : 60)) {
+    const bool quiet = idle(s, q);
+    if (war && !quiet && q.kind == Kind::Submarine && q.war >= 0 && hour - q.war > (q.sea() ? 96 : 60)) {
         const int sea_ = q.home >= 0 ? book->basin(book->ports[size_t(q.home)].at) : -1;
         double theirs = sea_ >= 0 && !needs_.empty() ? needs_[me][size_t(sea_)] : 0, mine = 10;
         for (auto& o : squadrons) if (o.nation == me && !o.ships.empty() && o.home >= 0 && book->basin(book->ports[size_t(o.home)].at) == sea_) mine += strength(o);
@@ -133,6 +134,7 @@ void Navy::think(const Shore& s, int k) {
 
     if (q.sea() && q.task.order == Order::Stay && q.path.size() > 1 && hour != s.first()) return;        // on its way home: that stands
     if (fleet && !lost && serve(s, k, *fleet, hull, engine, mined)) return;
+    if (quiet && war && !lost) return watch(s, k, hull, engine);        // without an order, or with one that is none for it
 
     struct Idea { Task task; Why why; double value; };
     std::vector<Idea> ideas;
@@ -142,7 +144,7 @@ void Navy::think(const Shore& s, int k) {
     if (q.kind == Kind::Auxiliary || q.kind == Kind::Merchant) lie += 60;
     ideas.push_back({{}, war ? Why::Home : Why::Peace, lie});
 
-    for (const Plan& p : book->plans) if (p.nation == me && (q.name.rfind(p.squadron, 0) == 0 || (q.ships.size() == 1 && ships[size_t(q.ships[0])].name.rfind(p.squadron, 0) == 0))) {
+    if (!quiet) for (const Plan& p : book->plans) if (p.nation == me && (q.name.rfind(p.squadron, 0) == 0 || (q.ships.size() == 1 && ships[size_t(q.ships[0])].name.rfind(p.squadron, 0) == 0))) {
         const bool now = p.when == Plan::War ? s.enemies(me, p.against) : s.threats[me].has(p.against) || s.enemies(me, p.against);
         if (!now) continue;
         const int since = q.war >= 0 ? hour - q.war : 0;

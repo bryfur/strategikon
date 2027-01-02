@@ -255,10 +255,10 @@ void Navy::admirals(const Shore& s) {
     std::vector<uint8_t> all;                                   // who has ships out there
     std::vector<uint8_t> taken(squadrons.size());
     for (auto& f : ocean.forces) for (int k : f.squadrons) taken[size_t(k)] = 1;
-    std::vector<std::vector<int>> idle(kNations);
+    std::vector<std::vector<int>> idle(kNations), unasked(kNations);         // unasked: of Shore::still, without an order: for escorts alone
     for (size_t k = 0; k < squadrons.size(); ++k) if (const Squadron& q = squadrons[k]; q.station >= 0 && !q.ships.empty()) {
         if (std::find(all.begin(), all.end(), q.nation) == all.end()) all.push_back(q.nation);
-        if (!taken[k] && !q.held && able(q)) idle[q.nation].push_back(int(k));
+        if (!taken[k] && !q.held && able(q)) (this->idle(s, q) ? unasked : idle)[q.nation].push_back(int(k));
     }
     std::sort(all.begin(), all.end());
     auto pointOf = [&](int port) { return int(book->ports[size_t(port)].point); };
@@ -303,10 +303,13 @@ void Navy::admirals(const Shore& s) {
         }
         return best;
     };
-    auto off = [&](uint8_t n, const std::vector<int32_t>& list) { for (int k : list) std::erase(idle[n], k), taken[size_t(k)] = 1; };
+    auto off = [&](uint8_t n, const std::vector<int32_t>& list) { for (int k : list) std::erase(idle[n], k), std::erase(unasked[n], k), taken[size_t(k)] = 1; };
+    auto all_ = [&](uint8_t n, bool on) { if (on) idle[n].insert(idle[n].end(), unasked[n].begin(), unasked[n].end()); else for (int k : unasked[n]) std::erase(idle[n], k); };
+    // What is out against the enemy and has lost its order comes back.
+    if (s.still) for (Force& f : ocean.forces) if (f.nation == s.still && f.phase != Force::Back && f.what != Charge::Convoys && f.what != Charge::Landing && std::all_of(f.squadrons.begin(), f.squadrons.end(), [&](int k) { return this->idle(s, squadrons[size_t(k)]); })) turnHome(s, f);
     for (uint8_t n : all) {
         const auto& how = book->admiralty(n, hour / 24);
-        if (idle[n].empty()) continue;
+        if (idle[n].empty() && unasked[n].empty()) continue;
         // ---- The enemy's ships in his harbour, by aircraft: when a war has been decided on and nobody expects it, or later, when it still pays.
         {
             std::vector<int32_t> decks;
@@ -381,7 +384,9 @@ void Navy::admirals(const Shore& s) {
         for (auto& l : s.afar->lifts) if (l.by == n || (s.allied(n, l.by) && s.enemies(n, l.on))) {
             if (std::any_of(ocean.forces.begin(), ocean.forces.end(), [&](auto& f) { return f.what == Charge::Landing && f.place == l.point && s.allied(n, f.nation) && f.phase != Force::Back; })) continue;
             const double his = against(n, l.point, 1100), need = 60 + his * 1.3;
+            if (l.by == n) all_(n, true);                       // his own army goes ashore there by his order
             const auto list = gather(n, l.point, need, his > 150, his > 100 || shoreAir(s, l.on, net.points[size_t(l.point)].at) > 20, 10);
+            if (l.by == n) all_(n, false);
             if (list.empty() || power(list) * how.daring < his * 70) continue;
             if (send(s, n, Charge::Landing, list, l.point, -1, kStay, l.point)) off(n, list);
         }
@@ -430,7 +435,9 @@ void Navy::admirals(const Shore& s) {
             if (has * 40 >= lane.ships + ocean.lanes[l].sunk * 10 || chance(int(l), 243, n) * 100 > how.guards * 0.3) continue;
             int best = -1, least = 2500;
             const int16_t mid = lane.way.by[lane.way.by.size() / 2];
+            if (lane.nation == n) all_(n, true);
             for (int k : idle[n]) if (const Squadron& q = squadrons[size_t(k)]; q.kind == Kind::Destroyer || q.kind == Kind::Escort || q.kind == Kind::TorpedoBoat) if (const int m = way(n, k, mid); m < least && reach(q) > 2 * m + 600) least = m, best = k;
+            if (lane.nation == n) all_(n, false);
             if (best >= 0 && send(s, n, Charge::Convoys, {best}, mid, -1, 28 * 24, -1)) off(n, {best});
         }
     }

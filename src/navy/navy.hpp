@@ -133,6 +133,7 @@ struct Fleet {
     int32_t base = -1;                                          // a port
     Standing order;
     bool held = false;                                          // the player's: no staff changes its order
+    bool left = false;                                          // he has left it to its admiral, who leads it by the rules of staff.cpp. Counts only for Shore::still
     bool own = false;                                           // raised by him
     int32_t since = -1;                                         // the hour of that order
     int16_t theatre = -1;                                       // of a country led by the computer: which theatre of its book it serves, by Theatre::id
@@ -217,6 +218,7 @@ public:
     int hour = 0;
     uint64_t seed = 1;
     uint8_t player = 0;
+    uint8_t still = 0;                                          // whose ships attack nobody unasked: without an order of his they go with his own merchant ships and troops, and defend and sweep the waters before their harbour, and that is all, but where he has left a fleet to its admiral
     int start = 0;                                              // minute the war began, from its hour 0: the first shots of ships fall then
     int first() const { return start / 60; }
     int firstMinute() const { return start % 60; }
@@ -510,7 +512,7 @@ public:
     struct Estimate {
         bool ok = false;
         std::string no;                                         // why not
-        int fit = 0, all = 0, squadrons = 0, other = 0;         // its ships that can do that, all of its ships; other: squadrons that are no use for it and stay with their staff
+        int fit = 0, all = 0, squadrons = 0, other = 0;         // its ships that can do that, all of its ships; other: squadrons that are no use for it: they stay with their staff, or, for Shore::still, escort and defend as without an order
         int hours = 0, trips = 0;                               // until the first of them are there; hours they can stay before they need their harbour
         int ships = 0, any = 0;                                 // merchant ships a month that pass there: ours for those who guard them, else the enemy's; and those of all countries
         int boats = 0, fields = 0, magnetic = 0;                // enemy submarines reported there within five days; minefields of his that are known; those of them that nobody can sweep yet
@@ -521,7 +523,9 @@ public:
     bool suits(const Squadron& q, Charge c) const;
     bool reaches(const Squadron& q, const Waters& w, Point here) const;         // and comes back
     void assign(int fleet, const Standing& o, bool his);        // his: the player's; without it the order of a staff of the computer, which it may change every day
-    void leave(int fleet);                                      // its staff leads it again
+    void leave(int fleet);                                      // its admiral leads it: the order ends
+    void recall(int fleet);                                     // no order any more, and nobody leads it: for Shore::still its ships come home, and escort and defend
+    bool idle(const Shore& s, const Squadron& q) const { return s.still && q.nation == s.still && !q.held && !(q.fleet >= 0 && size_t(q.fleet) < fleets.size() && fleets[size_t(q.fleet)].left); }       // nobody has told it to do anything: it escorts and defends
     void layUp(int ship, int due);                              // into the dockyard until that hour, out of her squadron
     void secede(const std::vector<uint8_t>& go, uint8_t to);    // those ships, by place in `ships`, serve another country from this hour on, in squadrons of their own
     int raise(uint8_t nation, const std::string& name, int base);               // a new, empty fleet
@@ -642,6 +646,7 @@ private:
     void set(int q, const Task& t, Why w, int delay);
     // fleets.cpp
     bool serve(const Shore& s, int q, const Fleet& f, int hull, int engine, bool mined);        // what a squadron does for its fleet's order; false: it is no use for that, and goes by its staff
+    void watch(const Shore& s, int q, int hull, int engine);    // what it does in a war without one, for Shore::still: out against what comes near its harbour, or in
     const Fleet* charged(const Squadron& q) const { return q.fleet >= 0 && size_t(q.fleet) < fleets.size() && fleets[size_t(q.fleet)].order.what != Charge::None ? &fleets[size_t(q.fleet)] : nullptr; }
     struct Lane { Point at; int ships; };
     std::vector<Lane> lanes(const Waters& w, uint8_t nation, bool his, const Shore& s) const;
