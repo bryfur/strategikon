@@ -105,6 +105,11 @@ struct Gpu::Impl {
     double asked = 0, since = 0, blind = 0;             // when begin() was last called, ms, how long before that, and for how many seconds the window gives no picture
     int tried = 0;                                      // frames sent without waiting any longer, since the last word
     bool patient(double& unheard);
+    // A card that refuses something says so once, or not at all, and shows the last picture from then on. So once a second a number goes along with a picture, and is looked for afterwards.
+    wgpu::Buffer mark, told;
+    uint32_t number = 0;
+    double looked = 0;
+    bool looking = false;
 #endif
 
     // Timings: a pass has two marks; stamp() names all passes since the one before.
@@ -148,7 +153,7 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     (void)validate;
     i.instance = wgpu::CreateInstance();
     i.device = wgpu::Device::Acquire(WGPUDevice(EM_ASM_PTR({ return WebGPU.importJsDevice(Module.ww2Device); })));
-    name = "WebGPU in a browser";
+    name = "WebGPU in a browser", small = spare = std::getenv(STRATEGIKON_ENV "SPARE");
 #else
     wgpu::InstanceDescriptor id;
     const wgpu::InstanceFeatureName waits = wgpu::InstanceFeatureName::TimedWaitAny;
@@ -210,6 +215,10 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     of(i.ring).buffer = i.device.CreateBuffer(&bd);
     i.memory.resize(kRing);
 
+#ifdef __EMSCRIPTEN__
+    bd.size = 4, bd.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst, i.mark = i.device.CreateBuffer(&bd);
+    bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, i.told = i.device.CreateBuffer(&bd);
+#endif
     // Set 0: the frame block, five samplers, the constants. As in shaders/common.glsl.
     std::vector<wgpu::BindGroupLayoutEntry> le(7);
     std::vector<wgpu::BindGroupEntry> ge(7);
@@ -335,9 +344,21 @@ void Gpu::end() {
         i.encoder.CopyBufferToBuffer(t->resolve, 0, t->read, 0, t->passes * 16);
     }
     if (i.used) i.queue.WriteBuffer(of(i.ring).buffer, 0, i.memory.data(), (i.used + 3) / 4 * 4);
+#ifdef __EMSCRIPTEN__
+    const bool look = !i.looking && emscripten_get_now() > i.looked + 1000;
+    if (look) ++i.number, i.queue.WriteBuffer(i.mark, 0, &i.number, 4), i.encoder.CopyBufferToBuffer(i.mark, 0, i.told, 0, 4);
+#endif
     wgpu::CommandBuffer c = i.encoder.Finish();
     i.queue.Submit(1, &c);
     i.encoder = nullptr;
+#ifdef __EMSCRIPTEN__
+    if (look) i.looking = true, i.looked = emscripten_get_now(), i.told.MapAsync(wgpu::MapMode::Read, 0, 4, kLater, [this](wgpu::MapAsyncStatus s, wgpu::StringView) {
+        i_->looking = false;
+        if (s != wgpu::MapAsyncStatus::Success) return;
+        refused = *static_cast<const uint32_t*>(i_->told.GetConstMappedRange(0, 4)) == i_->number ? 0 : refused + 1;
+        i_->told.Unmap();
+    });
+#endif
     i.queue.OnSubmittedWorkDone(kLater, [p = &i.done, n = ++i.sent](wgpu::QueueWorkDoneStatus, wgpu::StringView) { *p = std::max(*p, n); });
     if (t && t->passes) {
         t->busy = true;

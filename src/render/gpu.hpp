@@ -80,6 +80,7 @@ public:
     // A frame. begin() returns false when there is nothing to draw to (minimised or resizing).
     bool begin();
     double unheard = 0;                                 // in a browser: for how many seconds the card has not said that it is done with anything
+    int refused = 0;                                    // in a browser: how many times running, looked at once a second, a picture that was sent was not drawn: something in it is missing on the card, its memory full
     void end();
     void stamp(const char* name);                       // GPU time since the previous stamp goes to `name`; between passes
     struct Timing { const char* name; double ms; };
@@ -131,6 +132,7 @@ public:
     uint64_t frame = 0;
     std::string name;
     bool small = false;                                 // no graphics card of its own: spare it
+    bool spare = false;                                 // its memory has not been enough before: half the places for tiles, and all as for a small one
     uint32_t mostLayers = 256;                          // in an image
     uint64_t mostBytes = 1ull << 27;                    // in a buffer that shaders read
     bool aside = false;                                 // pipeline() may be called by another thread than the one that draws

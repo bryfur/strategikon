@@ -91,7 +91,8 @@ private:
     float covers(const Pack::Model& m, float scale, float dist) const;
     std::vector<float> pixels_;                         // by key_: how many they cover
     float pixel_ = 1e-3f;                               // radians
-    void shape();                                       // the shapes go there
+    void shape(size_t most);                            // the shapes go there, so many bytes of them
+    size_t sent_[3] = {};                               // of raw_: already there
     bool readShapes(std::vector<std::vector<uint8_t>>& raw) const;
     std::vector<std::vector<uint8_t>> raw_;             // from load() to init(), or from a loader to arrive(): vertices, indices, poses
     bool shaped_ = false, wanted_ = false;              // the shapes are on the graphics card; were missed in this frame

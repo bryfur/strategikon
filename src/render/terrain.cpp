@@ -34,7 +34,7 @@ void Terrain::init(Gpu& gpu, World& world, Format colour, Format depth, int samp
     gpu_ = &gpu, world_ = &world, chart_ = world.chart, worlds_[chart_] = std::shared_ptr<World>(&world, [](World*) {});
     bridges_.init(gpu, worlds_[chart_]);
     // Fewer places for tiles on a card that takes fewer layers: they are read again more often when the camera turns back.
-    slots_.resize(size_t(std::min<uint32_t>(kSlots, gpu.mostLayers)));
+    slots_.resize(size_t(std::min<uint32_t>(gpu.spare ? kSlots / 2 : kSlots, gpu.mostLayers)));
     auto layered = [&](uint32_t side, Format f) { return gpu.image({.width = side, .height = side, .layers = uint32_t(slots_.size()), .format = f, .array = true}); };
     auto square = [&](uint32_t side, Format f, uint32_t mips = 1) { return gpu.image({.width = side, .height = side, .mips = mips, .format = f}); };
     heights_ = layered(kHeightN, Format::R16), covers_ = layered(kCoverN, Format::RG8U), lines_ = layered(kCoverN, Format::RGBA8), marks_ = layered(kCoverN, Format::RG8U);

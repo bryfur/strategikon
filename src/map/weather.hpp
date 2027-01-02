@@ -62,6 +62,7 @@ public:
     void start(uint32_t seed, int real, int day);
     bool like(uint32_t seed, int real, int day) const { return seed_ == seed && real_ == real && begin_ == day; }
     std::shared_ptr<const Whole> whole(int day) const;  // of the calendar; ready() only
+    bool here(int day) const;                           // nothing that whole(), at() and broad() need for that day has still to come over a line: who draws a picture asks first
     // hours: on the calendar, by German time. x, y: map metres.
     Sky at(double hours, double x, double y) const;
     Sky broad(double hours, double x, double y) const;  // the same, but the rain as a mean over some hundred kilometres: for maps
@@ -82,6 +83,7 @@ private:
     float fallen(int cell, int day, int quarter) const; // which part of the day's rain falls in that quarter of it
     int source(int day, int& other, float& mix) const;  // the table's day behind a day of the war, and one to blend in
     std::shared_ptr<const Ground> ground(int day) const;
+    int since(int day) const;                           // from which day on the ground of that day is worked out
     Sky look(double hours, double x, double y, int slip, bool bands = true) const;
     static constexpr int kPart = 64;                    // days
     struct Part { uint64_t at; uint32_t packed, pad; };
