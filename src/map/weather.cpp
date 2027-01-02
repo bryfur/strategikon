@@ -1,4 +1,5 @@
 #include "map/weather.hpp"
+#include <strategikon/file.hpp>
 #include <strategikon/time.hpp>
 #include "map/codec.hpp"
 #include "map/land.hpp"
@@ -7,13 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 
 #include "map/sky_format.hpp"
 namespace map {
 bool Weather::open(const std::string& path, std::string& error) {
-    std::ifstream f(path, std::ios::binary);
-    std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), {});
+    std::vector<uint8_t> b = strategikon::bytes(path);
     table_ = std::make_shared<Table>();
     Table& t = *table_;
     if (b.empty() && (t.file = openSource(path + ".parts"))) {

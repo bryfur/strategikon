@@ -1,4 +1,5 @@
 #include <strategikon/savefile.hpp>
+#include <strategikon/file.hpp>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -45,13 +46,13 @@ bool header(const uint8_t* p, size_t n, Header& h, size_t& used, std::string& er
     return true;
 }
 bool slurp(const std::string& path, size_t most, std::vector<uint8_t>& b, std::string& error) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return error = "cannot open " + path, false;
+    FILE* f = nullptr;
+    if (const std::string why = strategikon::again(path, strategikon::May, [&] { return errno = 0, (f = std::fopen(path.c_str(), "rb")) ? 0 : errno ? errno : EIO; }); !why.empty()) return error = why, false;
     uint8_t part[65536];
     for (size_t n; b.size() < most && (n = std::fread(part, 1, sizeof part, f)) > 0;) b.insert(b.end(), part, part + n);
     const bool ok = !std::ferror(f);
     std::fclose(f);
-    return ok || (error = "cannot read " + path, false);
+    return ok || (error = "cannot read " + path + " to its end", false);
 }
 }  // namespace
 

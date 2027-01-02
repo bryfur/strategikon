@@ -1,8 +1,8 @@
 // A table of data/: columns separated by tabs, # before a remark. For load.cpp and load_paths.cpp, the only parts of this library that touch files.
 #pragma once
+#include <strategikon/file.hpp>
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -13,10 +13,10 @@ struct Table {
     std::vector<std::string> columns;
     std::vector<std::vector<std::string>> rows;
     std::vector<int> line;
-    bool read(const std::string& path, std::string& error) {
+    bool read(const std::string& path, std::string& error, strategikon::Need need = strategikon::Must) {          // May: it is no fault if there is none
         *this = {};
-        std::ifstream in(path);
-        if (!in) { error = "cannot read " + path; return false; }
+        strategikon::File in(path, need);
+        if (!in) { error = in.why; return false; }
         file = path;
         std::string s;
         for (int n = 1; std::getline(in, s); ++n) {

@@ -1,19 +1,13 @@
 #include "source.hpp"
+#include <strategikon/file.hpp>
 #include "less.hpp"
 #include <algorithm>
-#include <fstream>
 #include <iterator>
 
 namespace map {
 std::vector<uint8_t> readWhole(const std::string& path) {
-    auto get = [](const std::string& p) {                       // at once: byte by byte the map's six megabytes were a tenth of a second in a browser
-        std::ifstream f(p, std::ios::binary | std::ios::ate);
-        std::vector<uint8_t> b(f ? size_t(std::max<std::streamoff>(0, f.tellg())) : 0);
-        if (!b.empty() && (f.seekg(0), !f.read(reinterpret_cast<char*>(b.data()), std::streamsize(b.size())))) b.clear();
-        return b;
-    };
-    std::vector<uint8_t> b = get(path), out;
-    if (b.empty() && !less::restore(get(path + ".less"), out)) out.clear();
+    std::vector<uint8_t> b = strategikon::bytes(path), out;
+    if (b.empty() && !less::restore(strategikon::bytes(path + ".less"), out)) out.clear();
     return b.empty() ? out : b;
 }
 }  // namespace map
@@ -55,9 +49,9 @@ struct Mapped : Source {
     const uint8_t* data = nullptr;
     ~Mapped() override { if (data) munmap(const_cast<uint8_t*>(data), size_); }
     bool open(const std::string& path) {
-        const int fd = ::open(path.c_str(), O_RDONLY);
+        int fd = -1;
         struct stat st{};
-        if (fd < 0) return false;
+        if (!strategikon::again(path, strategikon::May, [&] { return (fd = ::open(path.c_str(), O_RDONLY)) < 0 ? errno : 0; }).empty()) return false;
         void* m = fstat(fd, &st) || st.st_size <= 0 ? MAP_FAILED : mmap(nullptr, size_t(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
         close(fd);
         if (m == MAP_FAILED) return false;
@@ -76,6 +70,6 @@ std::unique_ptr<Source> openSource(const std::string& path) {
     return m;
 }
 std::vector<uint8_t> readFar(const std::string& path) { return readWhole(path); }
-std::vector<uint8_t> readAside(const std::string& path) { std::ifstream f(path, std::ios::binary); return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {}); }
+std::vector<uint8_t> readAside(const std::string& path) { return strategikon::bytes(path); }
 }  // namespace map
 #endif

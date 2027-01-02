@@ -1,6 +1,6 @@
 // A text of data/ in which one line says one thing: a word, a space, the rest; # before a remark. For load_paths.cpp and load_letters.cpp.
 #pragma once
-#include <fstream>
+#include <strategikon/file.hpp>
 #include <string>
 #include <vector>
 
@@ -8,7 +8,7 @@ namespace states {
 struct Line { std::string word, rest; int number; };
 inline bool lines(const std::string& file, std::vector<Line>& out) {
     out.clear();
-    std::ifstream in(file);
+    strategikon::File in(file);
     if (!in) return false;
     std::string s;
     for (int n = 1; std::getline(in, s); ++n) {

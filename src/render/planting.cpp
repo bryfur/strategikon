@@ -1,7 +1,7 @@
 #include "planting.hpp"
+#include <strategikon/file.hpp>
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <set>
 #include <sstream>
 
@@ -45,7 +45,7 @@ bool Planting::init(const Pack& pack, const map::World& world, const std::vector
     for (auto& m : world.fixtureModels) { const int k = pack.find(m); fixtures_.push_back(k >= 0 || !m.starts_with("Embankment") ? k : pack.find("Quay_1")); }        // until the pack has them
     std::set<uint32_t> own;                                     // models whose height a row of its own has given
     for (const std::string& path : plants) {
-        std::ifstream in(path);
+        strategikon::File in(path, strategikon::given(path));
         for (std::string line; std::getline(in, line);) {
             std::istringstream cells(line);
             std::string kind, where, stems, built, tall, s;

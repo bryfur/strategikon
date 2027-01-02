@@ -1,12 +1,12 @@
 // Reads data/command/doctrine.tsv: the only part of this library that touches files.
 #include "command/command.hpp"
+#include <strategikon/file.hpp>
 #include <cstdlib>
-#include <fstream>
 
 namespace command {
 bool read(const std::string& file, std::vector<Doctrine>& out, std::string& error) {
-    std::ifstream in(file);
-    if (!in) { error = "cannot read " + file; return false; }
+    strategikon::File in(file, strategikon::Must);
+    if (!in) { error = in.why; return false; }
     std::vector<std::string> columns;
     std::string s;
     out.clear();

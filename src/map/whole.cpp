@@ -1,11 +1,11 @@
 #include "whole.hpp"
+#include <strategikon/file.hpp>
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <vector>
 
@@ -14,7 +14,7 @@ namespace {
 struct File { std::string name, sum; uint64_t bytes = 0; };
 std::vector<File> listed(const std::string& folder) {
     std::vector<File> out;
-    std::ifstream in(folder + "/files.tsv");
+    strategikon::File in(folder + "/files.tsv");
     for (std::string l; std::getline(in, l);) {
         File f;
         if (std::istringstream w(l); l[0] != '#' && w >> f.name >> f.bytes >> f.sum) out.push_back(f);

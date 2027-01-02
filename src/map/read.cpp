@@ -1,5 +1,5 @@
 #include "world_io.hpp"
-#include <fstream>
+#include <strategikon/file.hpp>
 #include <iterator>
 
 namespace map {
@@ -49,8 +49,7 @@ bool World::readVectors(const std::string& path, std::string& error,
     // Railways whose licence asks for sharing alike are kept in files of their own.
     const auto slash = path.rfind('/');
     for (const char* name : rails) {
-        std::ifstream g((slash == std::string::npos ? "" : path.substr(0, slash + 1)) + name, std::ios::binary);
-        std::vector<uint8_t> more((std::istreambuf_iterator<char>(g)), {});
+        const std::vector<uint8_t> more = strategikon::bytes((slash == std::string::npos ? "" : path.substr(0, slash + 1)) + name);
         if (more.size() < 12 || std::memcmp(more.data(), strategikon::profile::tunnels, 8)) continue;
         add(more.data(), more.size());
         Reader q{more.data() + 8, more.data() + more.size()};

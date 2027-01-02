@@ -2,9 +2,9 @@
 // town and the kind of plan of its land (data/map/town_plans.tsv): an old town of bent lanes and dead ends, a road round it where its wall stood, a grid beyond. For the picture alone:
 // no battle and no march knows of them. Every one of them is invented; they come out the same each time.
 #include "world.hpp"
+#include <strategikon/file.hpp>
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 
 namespace map {
 namespace {
@@ -20,7 +20,7 @@ double wave(double x, double y, uint32_t s) {                   // -1..1, one kn
 }  // namespace
 
 void World::openPlans(const std::string& path) {
-    std::ifstream f(path);
+    strategikon::File f(path, strategikon::given(path));
     struct Row { std::string name; bool arab; double w, s, e, n, x, y, radius, turn; bool town; };
     std::vector<Row> rows;
     for (std::string l; std::getline(f, l);) {

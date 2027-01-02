@@ -1,4 +1,5 @@
 #include <strategikon/profile.hpp>
+#include <strategikon/file.hpp>
 #include "water.hpp"
 #include "map/world.hpp"
 #include <algorithm>
@@ -36,8 +37,7 @@ bool Water::read(map::World& world, const std::vector<std::string>& files) {
     const size_t n = size_t(kSide) * kSide;
     links_.assign(n, 0), place_.assign(n, 0), door_.assign(n, -1);
     for (const std::string& file : files) {
-        std::ifstream f(file, std::ios::binary);
-        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), {});
+        const std::vector<uint8_t> b = strategikon::bytes(file);
         Head h;
         if (b.size() >= sizeof h) {
             std::memcpy(&h, b.data(), sizeof h);

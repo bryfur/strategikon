@@ -1,7 +1,7 @@
 // Text files with tabs, # for remarks, the first line naming the columns.
 #pragma once
+#include <strategikon/file.hpp>
 #include <cstdlib>
-#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -20,7 +20,7 @@ struct Table {
     std::map<std::string, size_t> column;
     std::vector<std::vector<std::string>> rows;
     bool read(const std::string& path) {
-        std::ifstream f(path);
+        strategikon::File f(path);
         for (std::string l; std::getline(f, l);) {
             if (!l.empty() && l.back() == '\r') l.pop_back();
             if (l.empty() || l[0] == '#') continue;
