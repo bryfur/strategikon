@@ -96,7 +96,15 @@ struct Gpu::Impl {
     wgpu::RenderPassEncoder pass;
     uint32_t frameAt = 0, constantsAt = 0;
     bool moved = true;                                  // the offsets above changed since they were bound
-    int pending = 0;                                    // frames sent and not yet done
+    // The browser tells of each frame when the card is done with it. That word may come late, and it may not come at all: so each carries its
+    // frame's number, and one that comes speaks for all before it. Counted one by one, two lost words were a game that never drew again.
+    uint64_t sent = 0, done = 0;
+    uint64_t pending() const { return sent - done; }
+#ifdef __EMSCRIPTEN__
+    double asked = 0, since = 0, blind = 0;             // when begin() was last called, ms, how long before that, and for how many seconds the window gives no picture
+    int tried = 0;                                      // frames sent without waiting any longer, since the last word
+    bool patient(double& unheard);
+#endif
 
     // Timings: a pass has two marks; stamp() names all passes since the one before.
     struct Timer { wgpu::QuerySet set; wgpu::Buffer resolve, read; std::vector<std::pair<const char*, uint32_t>> stamps; uint32_t passes = 0; bool busy = false; } timers[kTimers];
@@ -261,14 +269,31 @@ Gpu::~Gpu() {
     destroy(i.ring);
 }
 
+#ifdef __EMSCRIPTEN__
+// Whether the next frame may be drawn. Nobody waits for ever: after a second without a word one more frame goes out, and another each second. It asks
+// anew, and carries the game over a word that was lost. If the card never answers again, `unheard` grows, and it is for the game to say so.
+// Only time in which the page is drawn counts: a computer may have slept between two calls.
+bool Gpu::Impl::patient(double& unheard) {
+    const double now = emscripten_get_now();
+    since = std::min(now - asked, 100.0), asked = now;
+    if (pending() < kFrames) return unheard = 0, tried = 0, true;
+    unheard += since / 1000;
+    if (unheard > tried + 1) {
+        if (++tried % 5 == 1) printf("The card has not said for %.1f s that it is done: one more picture\n", unheard);
+        return true;
+    }
+    queue.Submit(0, nullptr);                           // Firefox looks ten times a second whether the card is done, and whenever something is sent
+    return false;
+}
+#endif
 bool Gpu::begin() {
     Impl& i = *i_;
 #ifdef __EMSCRIPTEN__
     // The completion callbacks run between animation frames. Yield instead of
     // waiting here or adding more work behind frames the player has yet to see.
-    if (i.pending >= kFrames) return false;
+    if (!i.patient(unheard)) return false;
 #else
-    while (i.pending >= kFrames) i.instance.ProcessEvents();
+    while (i.pending() >= kFrames) i.instance.ProcessEvents();
 #endif
     for (auto& t : i.oldTextures) t.Destroy();
     for (auto& b : i.oldBuffers) b.Destroy();
@@ -280,7 +305,16 @@ bool Gpu::begin() {
         if (!target.width) return false;
         wgpu::SurfaceTexture t;
         i.surface.GetCurrentTexture(&t);
-        if (t.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal && t.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) { i.configure(*this, uint32_t(w), uint32_t(h)); return false; }
+        if (t.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal && t.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) {
+            i.configure(*this, uint32_t(w), uint32_t(h));
+#ifdef __EMSCRIPTEN__
+            unheard = i.blind += i.since / 1000;
+#endif
+            return false;
+        }
+#ifdef __EMSCRIPTEN__
+        i.blind = 0;
+#endif
         wgpu::TextureViewDescriptor v;
         v.format = of(target.format);
         i.shown.texture = t.texture, i.shown.view = t.texture.CreateView(&v);
@@ -303,8 +337,7 @@ void Gpu::end() {
     wgpu::CommandBuffer c = i.encoder.Finish();
     i.queue.Submit(1, &c);
     i.encoder = nullptr;
-    ++i.pending;
-    i.queue.OnSubmittedWorkDone(kLater, [p = &i.pending](wgpu::QueueWorkDoneStatus, wgpu::StringView) { --*p; });
+    i.queue.OnSubmittedWorkDone(kLater, [p = &i.done, n = ++i.sent](wgpu::QueueWorkDoneStatus, wgpu::StringView) { *p = std::max(*p, n); });
     if (t && t->passes) {
         t->busy = true;
         t->read.MapAsync(wgpu::MapMode::Read, 0, t->passes * 16, kLater, [this, t](wgpu::MapAsyncStatus s, wgpu::StringView) {
@@ -391,7 +424,7 @@ void Gpu::destroy(Textures& t) { delete static_cast<WTextures*>(t.handle), t = {
 void Gpu::destroy(Pipeline& p) { delete static_cast<WPipeline*>(p.handle), p = {}; }
 void Gpu::waitIdle() {
 #ifndef __EMSCRIPTEN__
-    while (i_->pending > 0) i_->instance.ProcessEvents();
+    while (i_->pending() > 0) i_->instance.ProcessEvents();
     for (auto& t : i_->timers) while (t.busy) i_->instance.ProcessEvents();
 #endif
 }

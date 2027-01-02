@@ -4,6 +4,7 @@
 #include "map/source.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <emscripten.h>
@@ -71,22 +72,25 @@ void lost(const std::string& path) {                    // the page says so, and
 struct Fetched : Source {
     bool far() const override { return true; }
     std::string path;
-    struct Block { std::vector<uint8_t> bytes; bool ready = false; std::list<uint64_t>::iterator place; };
+    struct Block { std::vector<uint8_t> bytes; bool ready = false; std::list<uint64_t>::iterator place; std::atomic<bool> wanted = false; };      // wanted: somebody waits for it
     mutable std::mutex mutex;
     mutable std::condition_variable came;
     mutable std::unordered_map<uint64_t, std::shared_ptr<Block>> blocks;
     mutable std::list<uint64_t> order;                  // newest first
 
     // The war is worked out from the same map everywhere, so a piece that does not come may not be left out: ask again, then give up aloud.
-    double fetch(uint64_t from, uint64_t to, uint8_t* into) const {
+    // Who reads what nobody waits for lets the others go first. But somebody may come to wait for just that piece, and it may be the game itself: then `wanted`
+    // ends the courtesy at once. Without it the picture stood for ten seconds whenever a week's weather was the piece in hand.
+    double fetch(uint64_t from, uint64_t to, uint8_t* into, const std::atomic<bool>* wanted = nullptr) const {
         static std::atomic<int> urgent = 0, wished = 0;
         if (!later) { ++urgent; const double n = whole(from, to, into); --urgent; return n; }
         if (soon) ++wished;
         for (int k = 0; held && k < 6000; ++k) emscripten_thread_sleep(10);
         double n = 0;
         for (constexpr uint64_t kStep = 1 << 20; from < to; into += std::min(kStep, to - from), from += std::min(kStep, to - from)) {
-            for (int k = 0; (urgent || (!soon && wished)) && k < (soon ? 30 : 1000); ++k) emscripten_thread_sleep(10);     // but never for good: while a war reads its fields there is always somebody waiting
-            n = whole(from, std::min(to, from + kStep), into);
+            for (int k = 0; (urgent || (!soon && wished)) && !(wanted && *wanted) && k < (soon ? 30 : 1000); ++k) emscripten_thread_sleep(10);     // but never for good: while a war reads its fields there is always somebody waiting
+            const bool now = wanted && *wanted;
+            urgent += now, n = whole(from, std::min(to, from + kStep), into), urgent -= now;
         }
         if (soon) --wished;
         return n;
@@ -104,6 +108,7 @@ struct Fetched : Source {
         if (auto it = blocks.find(k); it != blocks.end()) {
             auto b = it->second;
             order.splice(order.begin(), order, b->place);
+            if (!later || soon) b->wanted = true;
             came.wait(lock, [&] { return b->ready; });
             return b;
         }
@@ -111,7 +116,7 @@ struct Fetched : Source {
         order.push_front(k), b->place = order.begin(), blocks[k] = b;
         lock.unlock();
         std::vector<uint8_t> bytes(size_t(std::min(kBlock, size_ - k * kBlock)));
-        fetch(k * kBlock, k * kBlock + bytes.size(), bytes.data());
+        fetch(k * kBlock, k * kBlock + bytes.size(), bytes.data(), &b->wanted);
         lock.lock();
         b->bytes = std::move(bytes), b->ready = true;
         while (blocks.size() > kKeep && blocks[order.back()]->ready) blocks.erase(order.back()), order.pop_back();

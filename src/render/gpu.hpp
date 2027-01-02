@@ -79,6 +79,7 @@ public:
 
     // A frame. begin() returns false when there is nothing to draw to (minimised or resizing).
     bool begin();
+    double unheard = 0;                                 // in a browser: for how many seconds the card has not said that it is done with anything
     void end();
     void stamp(const char* name);                       // GPU time since the previous stamp goes to `name`; between passes
     struct Timing { const char* name; double ms; };
