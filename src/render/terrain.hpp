@@ -40,6 +40,7 @@ struct FrameData {                      // matches `frame` in shaders/common.gls
 
 class Terrain {
 public:
+    void early(Gpu& gpu, Format colour, Format depth, int samples);      // may come before init(), with the same: the land's shaders, where they are seconds of work for the card's own process, so that the map can be read meanwhile
     void init(Gpu& gpu, map::World& world, Format colour, Format depth, int samples);
     // Houses and trees from the file of models, where it has them. Before the first prepare().
     void plant(render::Models* m, const render::Planting* p) { models_ = m, planting_[chart_] = p, bridges_.made = [m](const std::string& name) { return m->find(name) >= 0; }; }
@@ -179,7 +180,10 @@ private:
     struct { uint32_t first = 0, count = 0; } wholes_[kCoarse];      // in the index: a whole tile, by coarseness
     Textures sunless_;
     // The ground's shader for one chart, cut to what can show at a distance. ground, over: everything; pixels wider than 2.8 metres; wider than 20.
-    struct Ground { Pipeline near, nearDug, dug, ground[3], over[3]; } grounds_[2];       // Europe, Asia
+    struct Ground {
+        Pipeline near, nearDug, dug, ground[3], over[3];
+        void whole(Gpu& gpu, const Pipeline& q, const Buffer& tiles, const Buffer& countries, std::initializer_list<Textures> sets) const;
+    } grounds_[2];                                      // Europe, Asia
     int shaded(int chart) const { return chart && !gpu_->costly; }               // which of the two; in a browser both charts have the one that can do everything
     bool lay(map::World& world, size_t most);
     void unsheet(int chart);

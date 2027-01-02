@@ -57,6 +57,7 @@ struct PipelineInfo {
     bool write = true, blend = false;   // depth; premultiplied alpha
     Compare compare = Compare::Greater;
     float bias = 0;                     // of depth
+    bool first = false;                 // where pipelines are costly: made at once, and not when it is used for the first time or makeOne() comes to it
     // Triangles that run clockwise on the screen are gl_FrontFacing. Both sides are drawn.
 };
 struct Pass {
@@ -94,6 +95,7 @@ public:
     Image image(const ImageInfo& i);
     Textures textures(std::initializer_list<const Image*> images);      // binding 0, 1, ... of a set
     Pipeline pipeline(const PipelineInfo& p);
+    bool makeOne();                                     // where pipelines are costly: one of those that nobody has used yet. False: all are made
     // What the driver has made of the shaders, kept in a file from one start to the next: else every start waits for it again. remember() once, right after init(); keep() when all are made, and by itself at the end.
     void remember(const std::string& file);
     void keep();
@@ -142,7 +144,7 @@ public:
     uint32_t mostLayers = 256;                          // in an image
     uint64_t mostBytes = 1ull << 27;                    // in a buffer that shaders read
     bool aside = false;                                 // pipeline() may be called by another thread than the one that draws
-    bool costly = false;                                // a pipeline may hold up every picture for seconds, the window's too: all are made before the first one, and as few as can be
+    bool costly = false;                                // a pipeline holds up every picture, the window's too: what the first picture needs is made before it, the rest one by one afterwards, and as few as can be
     bool bc7 = false;                                   // it can read Format::Bc7 and Bc7S; without, no such image may be made
     static constexpr size_t kConstants = 64;
 

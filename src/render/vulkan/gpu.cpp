@@ -584,6 +584,7 @@ Textures Gpu::textures(std::initializer_list<const Image*> images) {
     vkUpdateDescriptorSets(i_->device, 1, &w, 0, nullptr);
     return {t};
 }
+bool Gpu::makeOne() { return false; }
 int Gpu::there(const Buffer&) const { return 1; }
 int Gpu::there(const Image&) const { return 1; }
 void Gpu::destroy(Buffer& b) {

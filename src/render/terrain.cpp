@@ -5,6 +5,7 @@
 #include <cstring>
 #include "terrain_vert.h"
 #include "terrain_dug_vert.h"
+#include "terrain_both_vert.h"
 #include "terrain_dug_shadow.h"
 #include "terrain_frag.h"
 #include "terrain_close_frag.h"
@@ -30,6 +31,19 @@ constexpr uint64_t onChart(int chart) { return uint64_t(chart) << 56; }        /
 void square(std::vector<uint32_t>& idx, int x, int y, int W) { const auto a = uint32_t(y * W + x), w = uint32_t(W); for (uint32_t i : {a, a + 1, a + w, a + 1, a + w + 1, a + w}) idx.push_back(i); }
 }  // namespace
 
+void Terrain::early(Gpu& gpu, Format colour, Format depth, int samples) {
+    if (!gpu.costly || grounds_[0].near) return;
+    // Of its pictures a pipeline knows the kind only, and for that one dot each will do: as in sheet() and Globe::init. A wrong one the browser refuses in every picture.
+    std::vector<Image> dots;
+    for (const auto& [f, array] : std::initializer_list<std::pair<Format, bool>>{{Format::R16, true}, {Format::RG8U, true}, {Format::RGBA8, true}, {Format::R8U, false}, {Format::R8, false}, {Format::Depth, false}, {Format::RG8U, true},
+                                                                                 {Format::RG8U, false}, {Format::RGBA8, false}, {Format::R16, true}, {Format::RGBA8, true}, {Format::RGBA8, false}, {Format::R8, false}, {Format::R8, false}})
+        dots.push_back(gpu.image({.width = 1, .height = 1, .format = f, .array = array, .target = f == Format::Depth}));
+    const Image* d = dots.data();
+    Textures land = gpu.textures({d, d + 1, d + 2, d + 3, d + 4, d + 5, d + 6, d + 7, d + 8, d + 9, d + 10}), near = gpu.textures({d + 11, d + 12, d + 13});
+    gpu_ = &gpu, makeGround(grounds_[0], {.buffers = 2, .textures = {land, near}, .colour = colour, .depth = depth, .samples = samples}, true);
+    gpu.destroy(land), gpu.destroy(near);
+    for (Image& i : dots) gpu.destroy(i);
+}
 void Terrain::init(Gpu& gpu, World& world, Format colour, Format depth, int samples) {
     gpu_ = &gpu, world_ = &world, chart_ = world.chart, worlds_[chart_] = std::shared_ptr<World>(&world, [](World*) {});
     bridges_.init(gpu, worlds_[chart_]);
@@ -149,16 +163,27 @@ void Terrain::makeGround(Ground& c, PipelineInfo p, bool rice) {
     std::vector<std::future<void>> all;
     auto make = [&](Pipeline& to, PipelineInfo q) { if (gpu_->aside) all.push_back(std::async(std::launch::async, [this, &to, q] { to = gpu_->pipeline(q); })); else to = gpu_->pipeline(q); };
     Pipeline near;
-    p.vert = terrain_vert, p.frag = rice ? Shader(asia_close_frag) : Shader(terrain_close_frag);
-    make(near, p);
-    p.vert = terrain_dug_vert, p.buffers = 3, make(c.nearDug, p);
-    p.frag = rice ? Shader(asia_frag) : Shader(terrain_frag), make(c.dug, p);
-    p.vert = terrain_vert, p.buffers = 2, make(c.ground[0], p);
-    p.blend = true, make(c.over[0], p);                         // where the chart ends, and from high up: the globe is under it
-    p.frag = rice ? Shader(asia_far_frag) : Shader(terrain_far_frag), make(c.over[2], p);
-    p.blend = false, make(c.ground[2], p);
-    p.frag = rice ? Shader(asia_mid_frag) : Shader(terrain_mid_frag), make(c.ground[1], p);
+    const bool dear = gpu_->costly;
+    if (dear) {
+        // The land is in every picture. Four instead of eight: the pieces of dug land by the same as the tiles (terrain_both.vert), and the land that hides the globe mixed with it as its rim is, where that mixes in nothing.
+        p.first = true, p.vert = terrain_both_vert, p.buffers = 3, p.frag = rice ? Shader(asia_close_frag) : Shader(terrain_close_frag);
+        make(near, p);
+        p.blend = true, p.frag = rice ? Shader(asia_frag) : Shader(terrain_frag), make(c.over[0], p);
+        p.vert = terrain_vert, p.buffers = 2, p.frag = rice ? Shader(asia_far_frag) : Shader(terrain_far_frag), make(c.over[2], p);
+        p.blend = false, p.frag = rice ? Shader(asia_mid_frag) : Shader(terrain_mid_frag), make(c.ground[1], p);
+    } else {
+        p.vert = terrain_vert, p.frag = rice ? Shader(asia_close_frag) : Shader(terrain_close_frag);
+        make(near, p);
+        p.vert = terrain_dug_vert, p.buffers = 3, make(c.nearDug, p);
+        p.frag = rice ? Shader(asia_frag) : Shader(terrain_frag), make(c.dug, p);
+        p.vert = terrain_vert, p.buffers = 2, make(c.ground[0], p);
+        p.blend = true, make(c.over[0], p);                     // where the chart ends, and from high up: the globe is under it
+        p.frag = rice ? Shader(asia_far_frag) : Shader(terrain_far_frag), make(c.over[2], p);
+        p.blend = false, make(c.ground[2], p);
+        p.frag = rice ? Shader(asia_mid_frag) : Shader(terrain_mid_frag), make(c.ground[1], p);
+    }
     for (auto& f : all) f.get();
+    if (dear) c.nearDug = near, c.dug = c.ground[0] = c.over[0], c.ground[2] = c.over[2];
     c.over[1] = c.over[0], c.near = near;                       // the last: whoever sees it takes the others for made
 }
 void Terrain::sheet(World& world) {
@@ -270,7 +295,11 @@ void Terrain::shutdown() {
     for (auto* i : {&heights_, &covers_, &lines_, &marks_, &skies_, &noise_, &shadow_, &digs_, &soils_}) gpu_->destroy(*i);
     for (auto& s : sheets_) if (s.set) gpu_->destroy(s.set), gpu_->destroy(s.owners), gpu_->destroy(s.lands), gpu_->destroy(s.countries), s = {};
     for (auto* b : {&things_, &meshes_, &index_, &cutIndex_, &pieceIndex_}) gpu_->destroy(*b);
-    for (auto& g : grounds_) { gpu_->destroy(g.near), gpu_->destroy(g.nearDug), gpu_->destroy(g.dug), gpu_->destroy(g.over[0]), gpu_->destroy(g.over[2]); for (auto& q : g.ground) gpu_->destroy(q); g = {}; }
+    for (auto& g : grounds_) {
+        std::vector<Pipeline*> all{&g.near, &g.nearDug, &g.dug, &g.ground[0], &g.ground[1], &g.ground[2], &g.over[0], &g.over[2]};         // some are the same one: makeGround()
+        for (size_t i = 0; i < all.size(); ++i) if (void* const h = all[i]->handle) { gpu_->destroy(*all[i]); for (auto* q : all) if (q->handle == h) *q = {}; }
+        g = {};
+    }
     for (auto* q : {&thing_, &sky_, &rain_, &groundShadow_, &thingShadow_, &dugShadow_}) gpu_->destroy(*q);
     gpu_->destroy(sunless_);
     gpu_ = nullptr;
@@ -822,6 +851,12 @@ void Terrain::dig(const Camera& cam) {
     }
 }
 
+// For the tiles themselves, and not for the pieces of dug land: terrain_both.vert has to be told.
+void Terrain::Ground::whole(Gpu& gpu, const Pipeline& q, const Buffer& tiles, const Buffer& countries, std::initializer_list<Textures> sets) const {
+    if (q.handle != nearDug.handle && q.handle != dug.handle) return gpu.use(q, {&tiles, &countries}, sets);
+    gpu.use(q, {&tiles, &countries, &countries}, sets);
+    gpu.constants(~0u);
+}
 void Terrain::drawGround(bool sun, Textures land, int finerThan, int part) {
     const Ground& g = grounds_[shaded(chart_)];
     const auto cutOf = [](const Drawn& d) { return d.roofs[3] >> 1 & 3u; };
@@ -834,7 +869,7 @@ void Terrain::drawGround(bool sun, Textures land, int finerThan, int part) {
         gpu_->indices(index_);
         for (auto& r : runs) {
             const Pipeline& q = (part == 2 ? g.over : g.ground)[cutOf(drawn_[whole + r.tile])];
-            if (q.handle != bound) gpu_->use(q, {&s.buffer, &sheets_[chart_].countries}, {land, globe.near()}), bound = q.handle;
+            if (q.handle != bound) g.whole(*gpu_, q, s.buffer, sheets_[chart_].countries, {land, globe.near()}), bound = q.handle;
             gpu_->drawIndexed(r.count, 1, r.first, 0, s.first + r.tile);
         }
     }
@@ -849,7 +884,7 @@ void Terrain::drawGround(bool sun, Textures land, int finerThan, int part) {
     uint32_t close = 0;
     if (!sun && frame.margin < 0.5f && (reach_[kFinest] + 1.5f * float(tileSize(kFinest))) * frame.pixel < 3) while (close < n && drawn_[close].level >= uint32_t(kFinest)) ++close;
     const Buffer& countries = sheets_[chart_].countries;
-    const auto use = [&](const Pipeline& q) { if (round) gpu_->use(q, {&s.buffer, &countries}, {land, round}); else gpu_->use(q, {&s.buffer, &countries}, {land}); };
+    const auto use = [&](const Pipeline& q) { if (round) g.whole(*gpu_, q, s.buffer, countries, {land, round}); else gpu_->use(q, {&s.buffer, &countries}, {land}); };
     gpu_->indices(index_);
     // The tiles behind the cut ones, by the shader that is enough for them, and in each by the coarseness of the mesh; near ones first.
     for (uint32_t k = 0, at = cuts; k < 4; ++k) {

@@ -27,13 +27,20 @@ function(strategikon_shaders backend game_dir)
     set(SPV_H ${SPV_H} PARENT_SCOPE)
   elseif(backend STREQUAL "webgpu")
     set(WGSL ${CMAKE_BINARY_DIR}/wgsl_h)
+    find_program(SPIRV_OPT spirv-opt)
     file(MAKE_DIRECTORY ${WGSL})
     function(to_wgsl name file)                   # GLSL to SPIR-V as above but with WEB, then Tint
       if(file MATCHES "\\.vert$")
         list(APPEND ARGN -DVERTEX)
       endif()
+      # A browser compiles them anew at every visit, and the land's are long: Firefox on Windows took half as long again for them as they stand in the source.
+      set(SHORTER)
+      if(SPIRV_OPT)
+        set(SHORTER COMMAND ${SPIRV_OPT} --preserve-interface --preserve-bindings -O ${WGSL}/${name}.spv -o ${WGSL}/${name}.spv)
+      endif()
       add_custom_command(OUTPUT ${WGSL}/${name}.h
         COMMAND ${GLSLANG} -V --quiet --target-env vulkan1.1 -DWEB ${ARGN} -I${game_dir} -I${ENGINE_SHADERS} -o ${WGSL}/${name}.spv ${file}
+        ${SHORTER}
         COMMAND wgsl ${WGSL}/${name}.spv ${WGSL}/${name}.h ${name} ${WGSL}/${name}.wgsl
         DEPENDS ${file} ${SHARED} wgsl VERBATIM)
     endfunction()

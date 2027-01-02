@@ -33,7 +33,7 @@ constexpr wgpu::ShaderStage kStages = wgpu::ShaderStage::Vertex | wgpu::ShaderSt
 struct WBuffer { wgpu::Buffer buffer; std::shared_ptr<int> fate; };        // fate: Gpu::there(); none: made before the first picture
 struct WImage { wgpu::Texture texture; wgpu::TextureView view; bool array = false; std::shared_ptr<int> fate; };
 struct WTextures { wgpu::BindGroup group; wgpu::BindGroupLayout layout; };
-struct WPipeline { wgpu::RenderPipeline pipeline; int buffers; };
+struct WPipeline { wgpu::RenderPipeline pipeline; int buffers; PipelineInfo of; wgpu::PipelineLayout layout; };         // no pipeline: not made yet, from `of`
 WBuffer& of(const Buffer& b) { return *static_cast<WBuffer*>(b.handle); }
 WImage& of(const Image& i) { return *static_cast<WImage*>(i.handle); }
 
@@ -117,6 +117,8 @@ struct Gpu::Impl {
     Timer* timer = nullptr;
     bool timed = false;
 
+    void make(WPipeline& w);
+    std::vector<void*> waiting;                         // pipelines that are not made yet, the oldest first
     void ask();
     std::shared_ptr<int> answer(bool& full);
     void wait(wgpu::Future f) {
@@ -468,7 +470,7 @@ void Gpu::destroy(Image& m) {
     m = {};
 }
 void Gpu::destroy(Textures& t) { delete static_cast<WTextures*>(t.handle), t = {}; }
-void Gpu::destroy(Pipeline& p) { delete static_cast<WPipeline*>(p.handle), p = {}; }
+void Gpu::destroy(Pipeline& p) { std::erase(i_->waiting, p.handle), delete static_cast<WPipeline*>(p.handle), p = {}; }
 void Gpu::waitIdle() {
 #ifndef __EMSCRIPTEN__
     while (i_->pending() > 0) i_->instance.ProcessEvents();
@@ -501,20 +503,9 @@ void Gpu::write(const Image& m, const Part& p, const void* data, uint64_t bytes)
 
 void Gpu::remember(const std::string&) {}              // a browser does that itself
 void Gpu::keep() {}
+// A browser compiles its shaders anew at every visit, and Firefox on the thread that shows the pictures: all at once they were a quarter of a minute before the first one.
 Pipeline Gpu::pipeline(const PipelineInfo& p) {
     Impl& i = *i_;
-    wgpu::ShaderModule m[2];
-    for (int k = 0; k < (p.frag.bytes ? 2 : 1); ++k) {
-        const void* text = (k ? p.frag : p.vert).code;
-        if (auto& known = i.modules[text]; known) m[k] = known;
-        else {
-            wgpu::ShaderSourceWGSL s;
-            s.code = static_cast<const char*>(text);
-            wgpu::ShaderModuleDescriptor d;
-            d.nextInChain = &s;
-            m[k] = known = i.device.CreateShaderModule(&d);
-        }
-    }
     if (!i.bufferSet[p.buffers]) {
         std::vector<wgpu::BindGroupLayoutEntry> e(size_t(p.buffers));
         for (size_t k = 0; k < e.size(); ++k) e[k].binding = uint32_t(k), e[k].visibility = kStages, e[k].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
@@ -531,8 +522,31 @@ Pipeline Gpu::pipeline(const PipelineInfo& p) {
         d.bindGroupLayoutCount = sets.size(), d.bindGroupLayouts = sets.data();
         layout = i.device.CreatePipelineLayout(&d);
     }
+    auto* w = new WPipeline{nullptr, p.buffers, p, layout};
+    if (p.first) i.make(*w); else i.waiting.push_back(w);
+    return {w};
+}
+bool Gpu::makeOne() {
+    if (i_->waiting.empty()) return false;
+    i_->make(*static_cast<WPipeline*>(i_->waiting.front()));
+    return i_->waiting.erase(i_->waiting.begin()), true;
+}
+void Gpu::Impl::make(WPipeline& w) {
+    const PipelineInfo& p = w.of;
+    wgpu::ShaderModule m[2];
+    for (int k = 0; k < (p.frag.bytes ? 2 : 1); ++k) {
+        const void* text = (k ? p.frag : p.vert).code;
+        if (auto& known = modules[text]; known) m[k] = known;
+        else {
+            wgpu::ShaderSourceWGSL s;
+            s.code = static_cast<const char*>(text);
+            wgpu::ShaderModuleDescriptor d;
+            d.nextInChain = &s;
+            m[k] = known = device.CreateShaderModule(&d);
+        }
+    }
     wgpu::RenderPipelineDescriptor d;
-    d.layout = layout, d.vertex.module = m[0], d.vertex.entryPoint = "main", d.multisample.count = uint32_t(p.samples), d.primitive.frontFace = wgpu::FrontFace::CW;
+    d.layout = w.layout, d.vertex.module = m[0], d.vertex.entryPoint = "main", d.multisample.count = uint32_t(p.samples), d.primitive.frontFace = wgpu::FrontFace::CW;
     wgpu::BlendState blend;                             // premultiplied alpha
     blend.color.srcFactor = blend.alpha.srcFactor = wgpu::BlendFactor::One, blend.color.dstFactor = blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
     wgpu::ColorTargetState colour;
@@ -545,7 +559,7 @@ Pipeline Gpu::pipeline(const PipelineInfo& p) {
     depth.depthCompare = p.compare == Compare::Always ? wgpu::CompareFunction::Always : p.compare == Compare::Less ? wgpu::CompareFunction::LessEqual : p.compare == Compare::Greater ? wgpu::CompareFunction::GreaterEqual : wgpu::CompareFunction::Equal;
     depth.depthBias = int32_t(std::lround(p.bias)), depth.depthBiasSlopeScale = p.bias;     // the constant part is a whole number here
     if (p.depth != Format::None) d.depthStencil = &depth;
-    return {new WPipeline{i.device.CreateRenderPipeline(&d), p.buffers}};
+    w.pipeline = device.CreateRenderPipeline(&d);
 }
 
 void Gpu::frameBlock(const void* data, size_t bytes) {
@@ -577,6 +591,7 @@ void Gpu::endPass() { i_->pass.End(), i_->pass = nullptr; }
 void Gpu::use(const Pipeline& p, std::initializer_list<const Buffer*> buffers, std::initializer_list<Textures> textures) {
     Impl& i = *i_;
     auto& w = *static_cast<WPipeline*>(p.handle);
+    if (!w.pipeline) i.make(w), std::erase(i.waiting, p.handle);
     if (int(buffers.size()) != w.buffers) fail("a pipeline is used with another number of buffers than it was made for");
     i.pass.SetPipeline(w.pipeline);
     if (buffers.size()) {
