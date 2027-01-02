@@ -408,6 +408,7 @@ void States::look(int q) {
         if (does > Protests && data->far(p) != data->far(by) && !last_.side[p].foes.has(by)) continue;      // over an ocean nobody mans a border
         // For a country that is beaten, or that it is at war with itself, nobody mans a border either: Moscow did, for Danzig, two weeks after its own armies had marched into Poland.
         if (const int t = data->questions[size_t(q)].target; does > Protests && t >= 0 && t != p && ((c.fought && last_.side[t].beaten) || last_.side[p].foes.has(t)) && !last_.side[p].foes.has(by)) continue;
+        if (p == player && p == data->questions[size_t(q)].target && c.stage == Agreed) continue;        // he has given way: nobody asks him any more whether he mobilises
         if (p == player && does >= CallsUp && c.stage < Fighting && !last_.side[p].foes) {
             if (int(last_.side[p].level) >= (does >= Mobilises ? int(Level::General) : int(Level::Partial))) c.did[p] = does;
             else if (c.rise < std::min<uint8_t>(does, Mobilises)) c.rise = std::min<uint8_t>(does, Mobilises), c.riseDue = last_.day + 2;
@@ -494,7 +495,7 @@ void States::go(int q) {
         if (left <= 10 && !c.deed) c.deed = 1;
         look();
         const bool late = (answered && !c.warned) || left <= std::max(1, k.days / 2);
-        if (late && !fights(c.deed)) { act(What::Yield, t, by, q, -1, does(t, " gives way") + why()), c.stage = Agreed, c.moved = today; if (t == player) c.mine = 0; return; }
+        if (late && !fights(c.deed)) { act(What::Yield, t, by, q, -1, does(t, " gives way") + why()), c.stage = Agreed, c.moved = today; if (t == player) c.mine = 0, c.rise = 0; return; }
         if (late && !c.warned) c.warned = 1, act(What::Refuse, t, by, q, -1, does(t, " refuses") + why());
         // Somebody who dreads a general war sees two others make ready for it, and offers his table.
         // Beyond Europe there is no such table: Geneva had talked about Manchuria for two years, and Japan had walked out.
@@ -1061,7 +1062,7 @@ std::vector<States::Choice> States::choices() const {
         const int q = int(i);
         Choice x;
         x.question = q, x.due = c.due;
-        if (c.stage == Talks && c.due - last_.day <= 5) x.kind = Choice::Day, x.with = int8_t(data->questions[i].target);
+        if (c.stage == Talks && c.warned && c.due - last_.day <= 5) x.kind = Choice::Day, x.with = int8_t(data->questions[i].target);
         else if (c.stage == Agreed && c.host >= 0) x.kind = Choice::Offer, x.with = c.host, x.due = c.moved + 2;
         else if (c.stage == Marched && c.warned == 1) {
             x.kind = Choice::Back;
@@ -1206,6 +1207,14 @@ void States::conclude(int by, int to, const Data::Ending& e) {
     } else act(What::LayDown, by, to, data->on(by), -1, (by == player ? "Our army" : "The army of " + the(by)) + " lays down its arms" + why);
     last_.side[by].beaten = true;
 }
+// What ends a country's will takes time and is seen coming. They begin to speak of terms before they would ask, and everybody hears it; and they ask no sooner than so many days after that. Three weeks while hardly any of the
+// country is lost, a few days when half of it is, three when the capital has fallen. Held against: Paris on 14 June 1940 and the question on the 17th; the Netherlands on the fifth day, with the east and the south
+// gone; Belgrade on 13 April 1941 and the 17th. For a province they sit down sooner. In January 1941 a Britain with a third of its army lost in France had asked on the morning after the first landing. Ours.
+int States::wavers(int p, const Data::Ending& e) const {
+    const Side& s = last_.side[p];
+    const int days = s.capital ? std::clamp(21 - s.land * 17 / 500, 4, 21) : 3;
+    return e.kind == Data::Ending::Title ? std::min(days, 7) : days;
+}
 void States::ends() {
     using E = Data::Ending;
     const int n = int(data->powers.size()), today = last_.day;
@@ -1213,7 +1222,7 @@ void States::ends() {
     std::vector<Plea> left;
     for (const Plea& x : pleas_) {
         if (last_.side[x.by].beaten || !last_.side[x.by].foes.has(x.to)) continue;
-        if (today < x.due && x.order != 1) { left.push_back(x); continue; }
+        if ((today < x.due && x.order != 1) || x.order == kTalk) { left.push_back(x); continue; }
         if (x.order == 1) {
             pled_[x.by] = today + 14;
             if (x.by == player) act(What::Told, player, x.to, -1, -1, "We fight on"); else act(What::Refuse, x.to, x.by, data->on(x.by), -1, does(x.to, " refuses to grant terms") + ", and " + the(x.by) + " fights on");
@@ -1221,16 +1230,30 @@ void States::ends() {
     }
     pleas_ = std::move(left);
     for (int p = 0; p < n; ++p) if (const Side& me = last_.side[p]; !me.beaten && atWar_[p] >= 0 && today >= pled_[p]) {
-        if (std::any_of(pleas_.begin(), pleas_.end(), [&](const Plea& x) { return x.by == p; })) continue;
+        if (std::any_of(pleas_.begin(), pleas_.end(), [&](const Plea& x) { return x.by == p && x.order != kTalk; })) continue;
+        const auto talk = std::find_if(pleas_.begin(), pleas_.end(), [&](const Plea& x) { return x.by == p; });
+        auto enough = [&] { if (talk == pleas_.end()) return; act(What::Word, p, talk->to, -1, -1, p == player ? "Our ministers speak no more of terms" : "In the government of " + the(p) + " nobody speaks of terms any more"), pleas_.erase(talk); };
         int him = -1;                                           // the strongest of its enemies: with him it has to come to terms
         for (int o = 0; o < n; ++o) if (me.foes.has(o) && !last_.side[o].beaten && (him < 0 || (data->far(o) != data->far(him) ? data->far(o) == data->far(p) : last_.side[o].day30 > last_.side[him].day30))) him = o;
-        if (him < 0) continue;
+        if (him < 0) { enough(); continue; }
         if (last_.one[p] >= 0 && !last_.side[last_.one[p]].beaten) continue;      // one half of a state asks nobody for terms
         const int k = endingOf(p, him);
-        if (k < 0) continue;
+        if (k < 0) { enough(); continue; }
         const E e = ending(p, him);
-        if (e.kind == E::Nothing || today - atWar_[p] < e.after || worn(p) < 60 || !me.land) continue;       // nobody asks while no enemy stands in his country
-        if (endures(p, him).firm() - worn(p) + (e.kind == E::Arms ? stays(p) : 0) >= (e.price - (!e.bound.empty() && holds(e.bound, last_) ? e.less : 0)) * 10) continue;
+        // Nobody asks while no enemy stands in his country; and who holds his capital and nearly all of his land gives up a province at most, but not himself.
+        if (e.kind == E::Nothing || today - atWar_[p] < e.after || worn(p) < 60 || !me.land || (e.kind != E::Title && me.capital && me.land < 150)) { enough(); continue; }
+        const int over_ = endures(p, him).firm() - worn(p) + (e.kind == E::Arms ? stays(p) : 0) - (e.price - (!e.bound.empty() && holds(e.bound, last_) ? e.less : 0)) * 10;      // how far it is from asking
+        constexpr int kSpeaks = 120;                            // they speak of it some weeks before they would do it: two tenths of an army. Ours
+        if (over_ >= kSpeaks) { enough(); continue; }
+        const int due = today + wavers(p, e);
+        if (talk == pleas_.end()) {
+            pleas_.push_back({due, int8_t(p), int8_t(him), uint8_t(k), kTalk});
+            act(What::Word, p, him, -1, -1, (p == player ? std::string("Our ministers begin to speak of terms") : "In the government of " + the(p) + " they begin to speak of terms") + ": " + plight(p, him) + " If it gets worse, " + (p == player ? "they will want to ask " : "it may ask ") + us(him) + " for them from " + calendar::words(due) + " on");
+            continue;
+        }
+        talk->due = std::min(talk->due, due);                   // worse news, and it goes faster
+        if (over_ >= 0 || today < talk->due) continue;
+        pleas_.erase(talk);
         if (p == player) { pleas_.push_back({today + 3, int8_t(p), int8_t(him), uint8_t(k), 0}); continue; }        // his own government would ask: it is his to sign
         if (him != player) { conclude(p, him, e); continue; }
         pleas_.push_back({today + 3, int8_t(p), int8_t(him), uint8_t(k), 0});
@@ -1252,7 +1275,7 @@ int States::more(int p) const {
 std::string States::says(int p, int q) const { return words(p, speech(p, q, sum(p, q), crises_[size_t(q)])); }
 // The reasons alone, for a sentence that has said already what it does.
 std::string States::because(int p, int q) const { const std::string t = says(p, q); const size_t at = t.find(": "); return at == std::string::npos ? "." : t.substr(at); }
-std::string States::over(int q) const { const Question& k = data->questions[size_t(q)]; return k.form == Question::Attack ? "" : " over " + low(k.title); }
+std::string States::over(int q) const { const Question& k = data->questions[size_t(q)]; return k.form == Question::Attack || (k.target >= 0 && k.title.ends_with(the(k.target))) ? "" : " over " + low(k.title); }
 States::Report States::report(int p, int q) const {
     const Crisis& c = crises_[size_t(q)];
     Sum s = sum(p, q, c, c.deed, c.first, true);

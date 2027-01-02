@@ -7,7 +7,8 @@
 
 namespace states {
 namespace {
-constexpr int kRetry = 64;                                      // days before a path that was given up, or a step that was refused, can be tried again. Ours. Its name was kAgain and it said 90, but States::kAgain, a bit, hid it: 64 is what every world has had
+constexpr int kRetry = 64;                                      // days before a path that was given up, or a step that was refused, can be tried again. Ours. Its name was kAgain and it said 90, but States::kAgain, a bit,
+                                                                // hid it. Tried both (out/test_paths, 58 paths): 90 is no better. Five ends come one to four months later, and "Together with Moscow" is walked to its end in one world of four and not in three
 constexpr int kPatience = 400;                                  // days a government led by the computer waits for the next step to become possible. Ours
 constexpr int kWeekly = 450;                                    // thousandths: the chance of a week that it begins a step that is possible. Ours
 constexpr int kLooks = 20;                                      // days from the start on which nobody chooses yet: the world has to settle first

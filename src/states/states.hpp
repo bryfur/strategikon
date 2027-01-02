@@ -662,7 +662,7 @@ private:
     int heeds(int claimant, int risk) const;
     int unready(int claimant, int question, Bits whole = {}) const;        // whole: whom it is made to get at
     int calm(int by, int of) const;
-    struct Plea { int32_t due = 0; int8_t by = -1, to = -1; uint8_t ending = 0, order = 0; };
+    struct Plea { int32_t due = 0; int8_t by = -1, to = -1; uint8_t ending = 0, order = 0; };         // order: 1 no, 2 yes, kTalk: nobody is asked yet, in the capital they speak of it, and from `due` on they ask
     // dealings.cpp
     struct Treaty { uint8_t kind = 0; int8_t a = -1, b = -1; int32_t day = 0; };         // kind: 0 a pact not to attack, 1 troops of b may cross the land of a, 2 an old pact between them is over, 3 they are allies, 4 they have made peace while others fought on
     struct Warning { int8_t by = -1, to = -1, about = -1; uint8_t over = 0; int32_t day = 0, due = -1; };            // due: the day by which it has to be followed; over: 1 followed, 2 not, 3 nothing came of it
@@ -727,6 +727,8 @@ private:
     int32_t replaced_[kPowers];
     int8_t governs_[kPowers];                                   // who chooses its government, -1: itself. Part 21 of the campaign's save
     Bits alone_;                                            // those whom the player's state has told to give way
+    static constexpr uint8_t kTalk = 3;
+    int wavers(int p, const Data::Ending& e) const;             // days between the first word about terms and the question
     std::vector<Plea> pleas_;                                   // what lies before the player
     std::vector<Act> out_;
 };
