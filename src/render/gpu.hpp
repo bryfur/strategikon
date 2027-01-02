@@ -146,6 +146,9 @@ public:
     uint64_t frame = 0;
     std::string name;
     bool small = false;                                 // no graphics card of its own: spare it
+    bool soft = false;                                  // no card at all: the processor draws the picture, some of them in a second
+    struct Passed { std::string name; uint32_t maker = 0; int version = 0; };                  // version: the newest Vulkan that its driver knows, 12 for 1.2; 0: it is new enough and cannot show a picture in this window
+    std::vector<Passed> passed;                         // cards that are there and were not taken
     bool spare = false;                                 // its memory has not been enough before, or it says that too little is left: half the places for tiles, and all as for a small one
     bool tight = false;                                 // the last reserve is spent: whoever holds something the picture can do without lets go of it, and says so here (false)
     uint64_t left = 0;                                  // so many bytes the card had left for us when we began; 0: it does not say

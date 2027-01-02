@@ -311,7 +311,9 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
     for (auto d : devs) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(d, &p);
-        if (p.apiVersion < VK_API_VERSION_1_3) continue;
+        const bool card = p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
+        if (p.apiVersion < VK_API_VERSION_1_3) { if (card) passed.push_back({p.deviceName, p.vendorID, int(VK_API_VERSION_MAJOR(p.apiVersion) * 10 + VK_API_VERSION_MINOR(p.apiVersion))}); continue; }
+        bool shows = false;
         int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
         uint32_t q = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(d, &q, nullptr);
@@ -320,10 +322,13 @@ void Gpu::init(SDL_Window* window, uint32_t width, uint32_t height, bool validat
         for (uint32_t k = 0; k < q; ++k) {
             VkBool32 present = VK_TRUE;
             if (i.surface) vkGetPhysicalDeviceSurfaceSupportKHR(d, k, i.surface, &present);
+            shows |= (fams[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present;
             if ((fams[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present && score > best) best = score, i.physical = d, i.family = k, props = p;
         }
+        if (card && !shows) passed.push_back({p.deviceName, p.vendorID});
     }
     if (!i.physical) giveUp("no graphics card with Vulkan 1.3, or an old driver");
+    soft = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     aside = true, name = props.deviceName, small = props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, mostLayers = props.limits.maxImageArrayLayers, mostBytes = props.limits.maxStorageBufferRange;
     i.tick = props.limits.timestampPeriod;
     // Ask before: what there is left for us. A card of its own has its own memory; one that is part of the processor takes from the machine's as well.
