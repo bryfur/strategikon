@@ -60,9 +60,12 @@ void Bridges::prepare(double x, double y, double dist) {
     if (busy_.valid()) {
         if (busy_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         now_ = busy_.get();
-        gpu_->destroy(things_), gpu_->destroy(vertices_);
+        here_ = false;
         if (const size_t t = now_.things.size() * sizeof(map::Thing), v = now_.vertices.size() * sizeof(ShapeVertex); v) {
-            things_ = gpu_->buffer(t), vertices_ = gpu_->buffer(v);
+            // Made anew only for more than has ever been there, and then with room to spare.
+            if (!things_ || things_.size < t || gpu_->there(things_) < 0) gpu_->destroy(things_), things_ = gpu_->buffer(std::max<size_t>(t * 3 / 2, 64 << 10));
+            if (!vertices_ || vertices_.size < v || gpu_->there(vertices_) < 0) gpu_->destroy(vertices_), vertices_ = gpu_->buffer(std::max<size_t>(v * 3 / 2, 1 << 20));
+            here_ = true;
             gpu_->write(things_, 0, now_.things.data(), t), gpu_->write(vertices_, 0, now_.vertices.data(), v);
         }
         now_.things = {}, now_.vertices = {};
@@ -117,9 +120,10 @@ void Bridges::prepare(double x, double y, double dist) {
 }
 
 void Bridges::draw(const Pipeline& p, Textures land, double eyeX, double eyeY, float farthest) const {
-    if (!vertices_ && falling.empty()) return;
-    if (vertices_) gpu_->use(p, {&things_, &vertices_}, {land});
-    for (uint32_t i = 0; vertices_ && i < now_.items.size(); ++i) {
+    const bool there = here_ && gpu_->there(things_) > 0 && gpu_->there(vertices_) > 0;
+    if (!there && falling.empty()) return;
+    if (there) gpu_->use(p, {&things_, &vertices_}, {land});
+    for (uint32_t i = 0; there && i < now_.items.size(); ++i) {
         const Item& t = now_.items[i];
         const double d = std::hypot(t.x - eyeX, t.y - eyeY);
         if (d > farthest + t.size || d > 400 + t.size * 160) continue;          // small ones are gone sooner
@@ -133,6 +137,8 @@ void Bridges::draw(const Pipeline& p, Textures land, double eyeX, double eyeY, f
     for (const Fall& f : falling) {
         map::Bridge b;
         if (!world_->bridge(f.id, b)) continue;
+        // As for those that stand. Without it every bridge blown on the day a war broke out was made and sent in every picture, two megabytes of them, seen from as high as one liked.
+        if (const double d = std::hypot(b.x - eyeX, b.y - eyeY), size = double(b.length); d > farthest + size || d > 400 + size * 160) continue;
         b.state = map::BridgeState::Blown;
         shape.clear(), makeBridge(b, shape, f.down);
         auto v = gpu_->alloc<ShapeVertex>(shape.size());

@@ -584,6 +584,8 @@ Textures Gpu::textures(std::initializer_list<const Image*> images) {
     vkUpdateDescriptorSets(i_->device, 1, &w, 0, nullptr);
     return {t};
 }
+int Gpu::there(const Buffer&) const { return 1; }
+int Gpu::there(const Image&) const { return 1; }
 void Gpu::destroy(Buffer& b) {
     if (auto* v = static_cast<VBuffer*>(b.handle)) i_->gone.push_back({frame + 1, [i = i_.get(), v] { vmaDestroyBuffer(i->vma, v->buffer, v->memory), delete v; }});
     b = {};
@@ -730,8 +732,9 @@ void Gpu::pass(const Pass& p) {
         dep.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, dep.storeOp = p.keepDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE, dep.clearValue.depthStencil.depth = p.far;
         ri.pDepthAttachment = &dep;
     }
-    const VkViewport vp{0, 0, float(size.width), float(size.height), 0, 1};
-    vkCmdSetViewport(i.cmd, 0, 1, &vp), vkCmdSetScissor(i.cmd, 0, 1, &ri.renderArea);
+    const VkRect2D part{{0, 0}, {p.wide ? p.wide : size.width, p.high ? p.high : size.height}};
+    const VkViewport vp{0, 0, float(part.extent.width), float(part.extent.height), 0, 1};
+    vkCmdSetViewport(i.cmd, 0, 1, &vp), vkCmdSetScissor(i.cmd, 0, 1, &part);
     vkCmdBeginRendering(i.cmd, &ri);
     i.pass = p;
 }

@@ -34,4 +34,5 @@ private:
     std::future<Built> busy_;
     Built now_;                                             // its vectors of vertices and things are on the GPU only
     Buffer things_, vertices_;
+    bool here_ = false;                         // they hold what now_ says
 };

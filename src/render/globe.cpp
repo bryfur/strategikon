@@ -198,8 +198,11 @@ void Globe::lines() {
             squares[s].from[kKinds] = uint32_t(all.size());
         }
     }
-    if (pieces_) gpu_->destroy(pieces_);
-    pieces_ = gpu_->buffer(std::max<size_t>(all.size(), 1) * sizeof(Piece));
+    // The borders change with every day of a war: room for them is made once, with some to spare. A card that is full would refuse it here, and then no picture of the globe is shown any more.
+    if (const size_t n = std::max<size_t>(all.size(), 1) * sizeof(Piece); !pieces_ || pieces_.size < n) {
+        if (pieces_) gpu_->destroy(pieces_);
+        pieces_ = gpu_->buffer(n + n / 4);
+    }
     gpu_->write(pieces_, 0, all.data(), all.size() * sizeof(Piece));
 }
 

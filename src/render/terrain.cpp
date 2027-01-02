@@ -170,6 +170,9 @@ void Terrain::sheet(World& world) {
     s.seen = world.ownerChanges(), s.old = {0, 0, world.ownerSide, world.ownerSide};
     tables();
 }
+void Terrain::unsheet(int chart) {
+    if (Sheet& s = sheets_[chart]; s.set) gpu_->destroy(s.set), gpu_->destroy(s.owners), gpu_->destroy(s.lands), gpu_->destroy(s.countries), s = {};
+}
 // A hundred megabytes for a whole chart: so much of it at a time that no picture waits. True when all is there.
 bool Terrain::lay(World& world, size_t most) {
     Sheet& s = sheets_[world.chart];
@@ -209,9 +212,20 @@ void Terrain::plant(int chart, std::shared_ptr<const render::Planting> p) {
 void Terrain::turn(double x) {
     const int chart = map::chartOf(x);
     const bool there = chart < map::kCharts && worlds_[chart];
-    if (there && !sheets_[chart].set) sheet(*worlds_[chart]);
+    // The tables of the further chart, a hundred megabytes, are on the card while he is there; in a browser not for long afterwards.
+    idle_ = chart ? 0 : idle_ + 1;
+    if (gpu_->costly && idle_ > 300 && chart_ == 0) unsheet(1);
+    if (there && !sheets_[chart].set && now_ >= until_) {
+        if (models_ && frame.dist > 250e3) models_->rest();          // first what nobody sees from so high goes, then more is asked for
+        sheet(*worlds_[chart]);
+    }
+    const int room = !there || !sheets_[chart].set ? 0 : std::min(gpu_->there(sheets_[chart].owners), gpu_->there(sheets_[chart].lands));
+    if (room < 0) {                                     // the card has none for them: what nobody sees just now goes, and then once more. So long the globe stands there
+        unsheet(chart), until_ = now_ + 2, printf("The card has no room for the tables of chart %d: once more in a moment\n", chart);
+        if (models_) models_->rest();
+    }
     // Its tables are on their way to the card, or the driver is still at its shaders: the globe alone is there so long, and nobody waits.
-    late_ = there && chart != chart_ && (!lay(*worlds_[chart], kLay) || (chart && farGround_.valid() && farGround_.wait_for(std::chrono::seconds(0)) != std::future_status::ready));
+    late_ = there && chart != chart_ && (room <= 0 || !lay(*worlds_[chart], kLay) || (chart && farGround_.valid() && farGround_.wait_for(std::chrono::seconds(0)) != std::future_status::ready));
     away_ = !there || late_;
     if (chart == chart_ || away_) return;
     chart_ = chart, world_ = worlds_[chart].get(), skyOf_ = nullptr;

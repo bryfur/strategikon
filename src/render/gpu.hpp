@@ -66,6 +66,7 @@ struct Pass {
     bool clear = true;                  // colour to black; else what was there does not matter
     float far = 0;                      // depth is cleared to this
     bool keepDepth = false;
+    uint32_t wide = 0, high = 0;        // drawn is only so much of them, from the corner; 0: all
 };
 
 class Gpu {
@@ -80,6 +81,7 @@ public:
     // A frame. begin() returns false when there is nothing to draw to (minimised or resizing).
     bool begin();
     double unheard = 0;                                 // in a browser: for how many seconds the card has not said that it is done with anything
+    bool full = false;                                  // something has been refused for want of memory since the start
     int refused = 0;                                    // in a browser: how many times running, looked at once a second, a picture that was sent was not drawn: something in it is missing on the card, its memory full
     void end();
     void stamp(const char* name);                       // GPU time since the previous stamp goes to `name`; between passes
@@ -95,6 +97,10 @@ public:
     // What the driver has made of the shaders, kept in a file from one start to the next: else every start waits for it again. remember() once, right after init(); keep() when all are made, and by itself at the end.
     void remember(const std::string& file);
     void keep();
+    // Whether the card had room for it. A browser says so some pictures later: 0 until then, -1 if it was refused; whatever is drawn with such a thing is not shown. Who makes something
+    // great while one plays asks before he uses it, and lets go of something else if need be. Without a browser the program ends where there is no room, so it is 1.
+    int there(const Buffer& b) const;
+    int there(const Image& i) const;
     void destroy(Buffer& b);
     void destroy(Image& i);
     void destroy(Textures& t);
@@ -112,7 +118,7 @@ public:
 
     // The block called `frame` in shaders/common.glsl, for every draw from here on; before the first pass that needs it.
     void frameBlock(const void* data, size_t bytes);
-    void pass(const Pass& p);                           // covers the whole of its images
+    void pass(const Pass& p);
     void endPass();
     // In a pass. Buffers are set 1 of the shader, bindings 0, 1, ...; texture sets are sets 2 and 3 (an empty one is left out).
     // An image being drawn to may not be in them, used or not.

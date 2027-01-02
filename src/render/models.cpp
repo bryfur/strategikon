@@ -27,9 +27,9 @@ bool Models::readShapes(std::vector<std::vector<uint8_t>>& raw) const {
     // The far levels of everything; the rest comes in pieces, see bring().
     const auto& c = pack_.chunks[0];
     raw.resize(4), raw[3].resize(pack_.size(Pack::Tiny));
-    if (!raw[3].empty() && !pack_.read(Pack::Tiny, 0, raw[3].data())) return raw.clear(), false;
+    if (!raw[3].empty() && !pack_.read(Pack::Tiny, 0, raw[3].data(), true)) return raw.clear(), false;
     raw[0].resize(c.vertices * sizeof(Pack::Vertex)), raw[1].resize((c.indices * 2ull + 3) / 4 * 4), raw[2].resize(pack_.size(Pack::Poses));
-    if (!pack_.read(Pack::Vertices, 0, raw[0].data()) || !pack_.read(Pack::Indices, 0, raw[1].data()) || !pack_.read(Pack::Poses, 0, raw[2].data())) return raw.clear(), false;
+    if (!pack_.read(Pack::Vertices, 0, raw[0].data(), true) || !pack_.read(Pack::Indices, 0, raw[1].data(), true) || !pack_.read(Pack::Poses, 0, raw[2].data(), true)) return raw.clear(), false;
     for (auto& j : pack_.joints) {                                      // the joints lie behind the poses
         const float v[4] = {j.at[0], j.at[1], j.at[2], float(j.group)};
         raw[2].insert(raw[2].end(), reinterpret_cast<const uint8_t*>(v), reinterpret_cast<const uint8_t*>(v) + 16);
@@ -52,8 +52,7 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     skip = std::clamp(skip, 0, int(pack_.mips) - 1);
     gpu_ = &gpu;
     const uint32_t side = pack_.side >> skip, mips = pack_.mips - uint32_t(skip);
-    base_ = gpu.image({.width = side, .height = side, .layers = room_, .mips = mips, .format = Format::Bc7S, .array = true});
-    surface_ = gpu.image({.width = side, .height = side, .layers = room_, .mips = mips, .format = Format::Bc7, .array = true});
+    side_ = side, mips_ = mips;
 
     // A small picture of every page, which always stays.
     uint64_t pixels = 0;
@@ -95,9 +94,10 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     const uint64_t most = std::min<uint64_t>(few ? kVertices * room_ / std::min(pack_.pages, kRoom) : gpu.small ? kVertices : kVertices * (gpu.costly ? 2 : 4), gpu.mostBytes / sizeof(Pack::Vertex));
     if (farV_ > gpu.mostBytes / sizeof(Pack::Vertex)) return no("this graphics card cannot take that many vertices in one buffer");
     const uint64_t slots = std::min<uint64_t>(pack_.chunks.size() - 1, most > farV_ ? (most - farV_) / slotV_ : 0);
-    pieces_.start(pack_.chunks.size(), uint32_t(slots), 1), textures_.start(pack_.pages, room_);
-    for (auto [b, l] : {std::pair{&vertices_, Pack::Vertices}, {&indices_, Pack::Indices}, {&poses_, Pack::Poses}}) *b = gpu.buffer(std::max<uint64_t>(l == Pack::Vertices ? (farV_ + slots * slotV_) * sizeof(Pack::Vertex) : l == Pack::Indices ? (farI_ + slots * slotI_) * 2 : (pack_.size(l) + 3) / 4 * 4 + pack_.joints.size() * 16, 16));      // the joints stand behind the poses
-    shaped_ = false, frames_ = 0, near_.clear(), std::fill(std::begin(sent_), std::end(sent_), size_t(0));
+    slots_ = slots, most_[0] = room_, most_[1] = uint32_t(slots);
+    if (pack_.far()) drop(); else claim(true);
+    poses_ = gpu.buffer(std::max<uint64_t>((pack_.size(Pack::Poses) + 3) / 4 * 4 + pack_.joints.size() * 16, 16));      // the joints stand behind the poses
+    frames_ = 0;
     chunkOf_.clear();
     for (auto& l : pack_.levels) chunkOf_.push_back(uint16_t(pack_.chunk(l)));
     if (!raw_.empty()) shape(~size_t(0));
@@ -105,7 +105,6 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     for (auto& l : shown_) l.page = none(l.page);
     shapes_ = table(shapes.data(), shapes.size() * sizeof(Shape)), levels_ = table(shown_.data(), shown_.size() * sizeof(Pack::Level)), parts_ = table(pack_.parts.data(), pack_.parts.size() * sizeof(Pack::Part));
 
-    set_ = gpu.textures({&base_, &surface_, &smallBase_, &smallSurface_});
     PipelineInfo p{.vert = models_vert, .frag = models_frag, .buffers = 6, .textures = {land, set_}, .colour = colour, .depth = depth, .samples = samples};
     solid_ = gpu.pipeline(p);
     p.frag = models_broken_frag;
@@ -134,6 +133,48 @@ bool Models::init(Gpu& gpu, const std::string& file, Textures land, Format colou
     last_ = 0;
     for (uint32_t i = 0; i < std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u); ++i) loaders_.emplace_back([this, i] { fetch(i == 0); });
     return true;
+}
+
+// A quarter of a gigabyte of pages and as much of shapes. Over a line to a server, which is to say in a browser, they are there only while somebody is near enough to see any: the card's
+// memory belongs to other programs too, and Firefox refuses us everything when 95 % of it are taken.
+// One after the other, each when the card has made the one before: all in one picture held that up for a quarter of a second.
+bool Models::claim(bool once) {
+    for (; claimed_ < 4; ++claimed_) {
+        if (const int k = claimed_; k < 2) { Image& i = k ? surface_ : base_; gpu_->destroy(i), i = gpu_->image({.width = side_, .height = side_, .layers = room_, .mips = mips_, .format = k ? Format::Bc7 : Format::Bc7S, .array = true}); }
+        else if (k == 2) gpu_->destroy(vertices_), vertices_ = gpu_->buffer(std::max<uint64_t>((farV_ + slots_ * slotV_) * sizeof(Pack::Vertex), 16));
+        else gpu_->destroy(indices_), indices_ = gpu_->buffer(std::max<uint64_t>((farI_ + slots_ * slotI_) * 2, 16));
+        if (!once) return ++claimed_, false;
+    }
+    if (claimed_ == 4) {
+        gpu_->destroy(set_), set_ = gpu_->textures({&base_, &surface_, &smallBase_, &smallSurface_});
+        pieces_.start(pack_.chunks.size(), uint32_t(slots_), 1), textures_.start(pack_.pages, room_), std::fill(std::begin(sent_), std::end(sent_), size_t(0)), claimed_ = 5;
+    }
+    return true;
+}
+void Models::drop() {
+    for (Image* i : {&base_, &surface_}) gpu_->destroy(*i), *i = gpu_->image({.width = 4, .height = 4, .format = i == &base_ ? Format::Bc7S : Format::Bc7, .array = true});
+    gpu_->destroy(vertices_), vertices_ = gpu_->buffer(16), gpu_->destroy(indices_), indices_ = gpu_->buffer(16);
+    gpu_->destroy(set_), set_ = gpu_->textures({&base_, &surface_, &smallBase_, &smallSurface_});
+    raw_.clear(), near_.clear(), come_.clear(), claimed_ = 0, shaped_ = wanted_ = false, missing_ = 0, ++turn_, room_ = most_[0], slots_ = most_[1];       // next time there may be room for all again
+    for (size_t i = 0; i < shown_.size(); ++i) shown_[i].page = none(pack_.levels[i].page);
+    if (levels_) gpu_->write(levels_, 0, shown_.data(), shown_.size() * sizeof(Pack::Level));
+}
+void Models::rest() {
+    if (!gpu_ || !claimed_ || !pack_.far()) return;
+    std::lock_guard l(mutex_);
+    drop();
+}
+// Room for them, or for half as many of what was refused; if the card has none even for a few, the simple shapes stand there for a while.
+bool Models::roomy() {
+    const int there = claimed_ > 4 ? 1 : !claimed_ ? 1 : claimed_ < 3 ? gpu_->there(claimed_ == 1 ? base_ : surface_) : gpu_->there(claimed_ == 3 ? vertices_ : indices_);
+    if (there > 0) return claim(false);
+    if (!there) return false;
+    const bool pages = claimed_ < 3;
+    if (pages ? room_ <= 5 : slots_ <= 8) return drop(), until_ = last_ + 20, printf("The card has no room for the models: simple shapes for a while\n"), false;
+    for (Image* i : {&base_, &surface_}) if (pages) gpu_->destroy(*i);
+    gpu_->destroy(vertices_), gpu_->destroy(indices_);
+    if (pages) room_ /= 2, claimed_ = 0; else slots_ /= 2, claimed_ = 2;
+    return printf("The card has no room for the models: once more with %u pages and %llu pieces\n", room_, (unsigned long long)slots_), false;
 }
 
 // To the card, so many bytes at a time: all at once they held up the picture for a third of a second and more on the first way down.
@@ -167,40 +208,45 @@ uint32_t Models::level(const Pack::Model& m, uint32_t l, float pixels, int32_t& 
 
 void Models::fetch(bool first) {
     const bool far = pack_.far();
-    if (far && first) {
-        // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or the game expects it (expect()).
-        // Then before the globe's fine pictures, the weather and any texture.
-        { std::unique_lock l(mutex_); wake_.wait(l, [&] { return stop_ || wanted_; }); if (stop_) return; }
-        map::later = map::soon = true;
-        std::vector<std::vector<uint8_t>> raw;
-        if (!readShapes(raw)) fprintf(stderr, "the shapes of the models are damaged: none are drawn\n");
-        std::lock_guard l(mutex_);
-        raw_ = std::move(raw);
-    }
+    bool damaged = false;
     for (;;) {
         Page p{};
         Near n{};
         int piece = -1;
+        bool shapes = false;
+        // Seventeen megabytes on which all houses, trees and men hang, and of use to nobody who looks at the land from high above: when the first is to be seen, or the game expects it (expect()).
+        // Then before the globe's fine pictures, the weather and any texture. They stay with us as they came, packed: see rest().
+        const auto lacks = [&] { return far && first && !damaged && wanted_ && !shaped_ && raw_.empty(); };
         {
             std::unique_lock l(mutex_);
             // Few wait here unpacked: they are large.
-            wake_.wait(l, [&] { return stop_ || (shaped_ && near_.size() < 4 && !pieces_.next.empty()) || ((shaped_ || !far) && come_.size() < 2 && !textures_.next.empty()); });
+            wake_.wait(l, [&] { return stop_ || lacks() || (shaped_ && near_.size() < 4 && !pieces_.next.empty()) || ((shaped_ || !far) && come_.size() < 2 && !textures_.next.empty()); });
             if (stop_) return;
-            if (shaped_ && near_.size() < 4 && !pieces_.next.empty()) piece = pieces_.take(), map::later = !pieces_.shown(size_t(piece));
+            p.turn = n.turn = turn_;
+            if (lacks()) shapes = true;
+            else if (shaped_ && near_.size() < 4 && !pieces_.next.empty()) piece = pieces_.take(), map::later = !pieces_.shown(size_t(piece));
             else p.page = uint32_t(textures_.take()), map::later = true, map::soon = textures_.shown(p.page);          // in plain colours a house is there all the same: the land goes first
+        }
+        if (shapes) {
+            map::later = map::soon = true;
+            std::vector<std::vector<uint8_t>> raw;
+            if (damaged = !readShapes(raw); damaged) { fprintf(stderr, "the shapes of the models are damaged: none are drawn\n"); continue; }
+            std::lock_guard l(mutex_);
+            if (n.turn == turn_) raw_ = std::move(raw);
+            continue;
         }
         if (piece >= 0) {
             const auto& c = pack_.chunks[n.chunk = size_t(piece)];
             n.v.resize(c.vertices * sizeof(Pack::Vertex)), n.i.resize(c.indices * 2ull);
             if (!pack_.read(Pack::Vertices, uint32_t(piece), n.v.data()) || !pack_.read(Pack::Indices, uint32_t(piece), n.i.data())) { fprintf(stderr, "a piece of the models' shapes is damaged: they stay coarse\n"); continue; }
             std::lock_guard l(mutex_);
-            near_.push_back(std::move(n));
+            if (n.turn == turn_) near_.push_back(std::move(n));
             continue;
         }
         p.base.resize(pack_.pageBytes()), p.surface.resize(pack_.pageBytes());
         p.good = pack_.read(Pack::Base, p.page, p.base.data()) && pack_.read(Pack::Surface, p.page, p.surface.data());
         std::lock_guard l(mutex_);
-        come_.push_back(std::move(p));
+        if (p.turn == turn_) come_.push_back(std::move(p));
     }
 }
 
@@ -221,7 +267,7 @@ void Models::arrive() {
     uint64_t budget = uint64_t(std::clamp(passed * 750e6, 3e6, 23e6));
     last_ = now;
     std::unique_lock l(mutex_);
-    if (!shaped_ && !raw_.empty()) shape(pack_.far() ? size_t(12) << 20 : ~size_t(0));
+    if (!shaped_ && !raw_.empty() && roomy()) shape(pack_.far() ? size_t(8) << 20 : ~size_t(0));
     while (shaped_ && budget && !near_.empty()) {
         const Near n = std::move(near_.front());
         near_.erase(near_.begin());

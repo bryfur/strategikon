@@ -182,6 +182,9 @@ private:
     struct Ground { Pipeline near, nearDug, dug, ground[3], over[3]; } grounds_[2];       // Europe, Asia
     int shaded(int chart) const { return chart && !gpu_->costly; }               // which of the two; in a browser both charts have the one that can do everything
     bool lay(map::World& world, size_t most);
+    void unsheet(int chart);
+    int idle_ = 0;                                      // pictures since the camera was over the further chart
+    double until_ = 0;                                  // there was no room for its tables: not again before
     static constexpr size_t kLay = 8 << 20;             // bytes of it a picture
     void grounds(int chart);
     void makeGround(Ground& c, PipelineInfo p, bool rice);

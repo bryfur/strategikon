@@ -45,7 +45,8 @@ public:
 
     const Pack& pack() const { return pack_; }
     bool here();                                        // the shapes are on the graphics card; else it is noted that they are wanted
-    void expect() { if (!shaped_ && !wanted_) { std::lock_guard l(mutex_); wanted_ = true; } }         // somebody is on his way down to where they are seen: every frame, if need be
+    void expect() { if (!shaped_ && !wanted_ && last_ >= until_) { std::lock_guard l(mutex_); wanted_ = true; } }         // somebody is on his way down to where they are seen: every frame, if need be
+    void rest();                                        // nobody is near enough to see any: in a browser the card gets its memory back until expect()
     bool awaited() const { return wanted_ && !shaped_; }      // the picture had models in it, and their shapes have not come yet: from a server
     bool settled() const { return missing_ == 0; }     // nothing in the last picture lacked its textures, or its shape
     int find(std::string_view name) const { return pack_.find(name); }
@@ -76,11 +77,11 @@ private:
     Pack pack_;
     Gpu* gpu_ = nullptr;
     // Pages of textures on their way: loaders take the one most wanted.
-    struct Page { uint32_t page; bool good; std::vector<uint8_t> base, surface; uint32_t mip = 0, row = 0; uint64_t at = 0; bool begun = false; };        // how far it has gone up
+    struct Page { uint32_t page; bool good; std::vector<uint8_t> base, surface; uint32_t mip = 0, row = 0; uint64_t at = 0; bool begun = false; uint32_t turn = 0; };        // how far it has gone up
     void fetch(bool first);                             // a loader; from a server only the first one takes pages that nobody has asked for
     void arrive();                                      // pages go to the graphics card, a piece a frame
     bool place(Page& p);
-    struct Near { size_t chunk; std::vector<uint8_t> v, i; };
+    struct Near { size_t chunk; std::vector<uint8_t> v, i; uint32_t turn = 0; };
     std::vector<Near> near_;                            // pieces of the shapes on their way
     // Room for vertices: 100 MB on a small card, 400 on others.
     static constexpr uint64_t kVertices = 5000000;
@@ -91,6 +92,14 @@ private:
     float covers(const Pack::Model& m, float scale, float dist) const;
     std::vector<float> pixels_;                         // by key_: how many they cover
     float pixel_ = 1e-3f;                               // radians
+    bool claim(bool once);                              // the great images and buffers, or small ones in their stead: drop()
+    void drop();
+    bool roomy();                                       // they are there
+    int claimed_ = 0;                                   // how many of the four have been asked for; 5: all are there
+    uint32_t side_ = 4, mips_ = 1, turn_ = 0;           // of the pages; how many times all was given back: what a loader brings for a time before is thrown away
+    uint64_t slots_ = 0;                                // places for pieces
+    uint32_t most_[2] = {};                             // room_ and slots_ where there is room for all
+    double until_ = 0;                                  // the card had no room for them: not again before
     void shape(size_t most);                            // the shapes go there, so many bytes of them
     size_t sent_[3] = {};                               // of raw_: already there
     bool readShapes(std::vector<std::vector<uint8_t>>& raw) const;

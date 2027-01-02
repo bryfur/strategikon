@@ -25,11 +25,16 @@ const Pack::Section* Pack::section(uint32_t kind, uint32_t index) const {
     for (auto& s : sections_) if (s.kind == kind && s.index == index) return &s;
     return nullptr;
 }
-bool Pack::read(Large l, uint32_t index, void* to) const {
+bool Pack::read(Large l, uint32_t index, void* to, bool keep) const {
     const Section* s = section(l, index);
     if (!s || !s->full) return s;
     std::vector<uint8_t> room;
-    const uint8_t* p = file_->read(s->at, size_t(s->packed), room);
+    const uint8_t* p = nullptr;
+    if (keep && file_->far()) {
+        auto& k = kept_[s->at];
+        if (const uint8_t* q = k.empty() ? file_->read(s->at, size_t(s->packed), room) : nullptr) k.assign(q, q + s->packed);
+        p = k.empty() ? nullptr : k.data();
+    } else p = file_->read(s->at, size_t(s->packed), room);
     return p && ZSTD_decompress(to, size_t(s->full), p, size_t(s->packed)) == s->full;       // the checksum is looked at too
 }
 bool Pack::shapes(Vertex* v, uint16_t* i) const {

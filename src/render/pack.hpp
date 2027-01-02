@@ -6,6 +6,7 @@
 #include <strategikon/profile.hpp>
 #include "map/source.hpp"
 #include <cstdlib>
+#include <map>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -82,7 +83,7 @@ struct Pack {
     enum Large : uint32_t { Vertices = 8, Indices = 9, Poses = 10, Base = 12, Surface = 13, Tiny = 22 };        // Tiny: each page from its fifth level on, colour and then surface; older files have none
     uint64_t size(Large l) const;
     uint64_t pageBytes() const;
-    bool read(Large l, uint32_t index, void* to) const;
+    bool read(Large l, uint32_t index, void* to, bool keep = false) const;       // keep: of a far file, for the next time; always from the same thread
     bool shapes(Vertex* v, uint16_t* i) const;                          // all the chunks
     uint32_t chunk(const Level& l) const { uint32_t k = 0; while (k + 1 < chunks.size() && uint32_t(l.vertex) >= chunks[k].vertex + chunks[k].vertices) ++k; return k; }
 
@@ -99,6 +100,7 @@ private:
     template <class T> bool table(uint32_t kind, std::vector<T>& out);
     void sides();                                                       // Part::steers and side
     std::unique_ptr<map::Source> file_;
+    mutable std::map<uint64_t, std::vector<uint8_t>> kept_;
     std::vector<Section> sections_;
     std::unordered_map<std::string, int> byName_;
 };

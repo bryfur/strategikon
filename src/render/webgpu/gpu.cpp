@@ -30,8 +30,8 @@ constexpr wgpu::CallbackMode kLater = wgpu::CallbackMode::AllowProcessEvents;
 #endif
 constexpr wgpu::ShaderStage kStages = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
 
-struct WBuffer { wgpu::Buffer buffer; };
-struct WImage { wgpu::Texture texture; wgpu::TextureView view; bool array = false; };
+struct WBuffer { wgpu::Buffer buffer; std::shared_ptr<int> fate; };        // fate: Gpu::there(); none: made before the first picture
+struct WImage { wgpu::Texture texture; wgpu::TextureView view; bool array = false; std::shared_ptr<int> fate; };
 struct WTextures { wgpu::BindGroup group; wgpu::BindGroupLayout layout; };
 struct WPipeline { wgpu::RenderPipeline pipeline; int buffers; };
 WBuffer& of(const Buffer& b) { return *static_cast<WBuffer*>(b.handle); }
@@ -117,6 +117,8 @@ struct Gpu::Impl {
     Timer* timer = nullptr;
     bool timed = false;
 
+    void ask();
+    std::shared_ptr<int> answer(bool& full);
     void wait(wgpu::Future f) {
         if (instance.WaitAny(f, UINT64_MAX) != wgpu::WaitStatus::Success) fail("waiting");
     }
@@ -387,15 +389,36 @@ Gpu::Raw Gpu::take(uint64_t size, uint64_t align) {
     Impl& i = *i_;
     const uint64_t at = (i.used + align - 1) / align * align;
     if (at + size > kRing) fail("frame memory is full");
+    static const bool tells = std::getenv(STRATEGIKON_ENV "TAKES");     // for tests: who fills it, by the size of his things, every 300 pictures
+    if (tells) {
+        static std::map<uint64_t, uint64_t> by;
+        static uint64_t told = 0;
+        by[align] += size;
+        if (frame >= told + 300) { for (auto& [a, n] : by) if (n > 300 * 1024) printf("frame memory: things of %llu bytes: %.0f kB a picture\n", (unsigned long long)a, double(n) / double(frame - told) / 1024); by.clear(), told = frame; }
+    }
     i.used = at + size;
     return {i.memory.data() + at, i.ring, at};
 }
 void Gpu::stamp(const char* n) { if (i_->timer) i_->timer->stamps.push_back({n, i_->timer->passes}); }
 
+// What is asked for between these two, and whether there was room for it.
+void Gpu::Impl::ask() { device.PushErrorScope(wgpu::ErrorFilter::Validation), device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory); }
+std::shared_ptr<int> Gpu::Impl::answer(bool& full) {
+    auto f = std::make_shared<int>(0);
+    device.PopErrorScope(kLater, [f, &full](wgpu::PopErrorScopeStatus, wgpu::ErrorType t, wgpu::StringView) { *f = t == wgpu::ErrorType::NoError ? 1 : -1, full |= t != wgpu::ErrorType::NoError; });
+    device.PopErrorScope(kLater, [](wgpu::PopErrorScopeStatus, wgpu::ErrorType, wgpu::StringView) {});        // a view of a picture that is not there
+    return f;
+}
+int Gpu::there(const Buffer& b) const { return !b.handle ? 0 : of(b).fate ? *of(b).fate : 1; }
+int Gpu::there(const Image& m) const { return !m.handle ? 0 : of(m).fate ? *of(m).fate : 1; }
+
 Buffer Gpu::buffer(uint64_t size) {
     wgpu::BufferDescriptor d;
     d.size = (std::max<uint64_t>(size, 16) + 3) / 4 * 4, d.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
-    return {new WBuffer{i_->device.CreateBuffer(&d)}, size};
+    if (!frame) return {new WBuffer{i_->device.CreateBuffer(&d), nullptr}, size};
+    i_->ask();
+    auto* w = new WBuffer{i_->device.CreateBuffer(&d), nullptr};
+    return w->fate = i_->answer(full), Buffer{w, size};
 }
 Image Gpu::image(const ImageInfo& f) {
     Image m{nullptr, f.format, f.width, f.height, f.layers, f.mips};
@@ -404,10 +427,12 @@ Image Gpu::image(const ImageInfo& f) {
     d.usage = f.target ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::CopyDst;
     if (f.samples == 1) d.usage |= wgpu::TextureUsage::TextureBinding;
     if ((f.format == Format::RGBA8S || f.format == Format::BGRA8S) && f.target) d.usage |= wgpu::TextureUsage::CopySrc;     // for readBack()
-    auto* w = new WImage{i_->device.CreateTexture(&d), nullptr, f.array};
+    if (frame) i_->ask();
+    auto* w = new WImage{i_->device.CreateTexture(&d), nullptr, f.array, nullptr};
     wgpu::TextureViewDescriptor v;
     v.dimension = f.array ? wgpu::TextureViewDimension::e2DArray : wgpu::TextureViewDimension::e2D;
     w->view = w->texture.CreateView(&v);
+    if (frame) w->fate = i_->answer(full);
     m.handle = w;
     return m;
 }
@@ -545,6 +570,7 @@ void Gpu::pass(const Pass& p) {
     wgpu::PassTimestampWrites t;
     if (i.timer && i.timer->passes * 2 + 2 <= kQueries) t.querySet = i.timer->set, t.beginningOfPassWriteIndex = i.timer->passes * 2, t.endOfPassWriteIndex = i.timer->passes * 2 + 1, d.timestampWrites = &t, ++i.timer->passes;
     i.pass = i.encoder.BeginRenderPass(&d);
+    if (p.wide && p.high) i.pass.SetViewport(0, 0, float(p.wide), float(p.high), 0, 1), i.pass.SetScissorRect(0, 0, p.wide, p.high);
     i.moved = true;
 }
 void Gpu::endPass() { i_->pass.End(), i_->pass = nullptr; }
