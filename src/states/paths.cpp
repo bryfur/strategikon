@@ -7,7 +7,7 @@
 
 namespace states {
 namespace {
-constexpr int kAgain = 90;                                      // days before a path that was given up can be taken again. Ours
+constexpr int kRetry = 64;                                      // days before a path that was given up, or a step that was refused, can be tried again. Ours. Its name was kAgain and it said 90, but States::kAgain, a bit, hid it: 64 is what every world has had
 constexpr int kPatience = 400;                                  // days a government led by the computer waits for the next step to become possible. Ours
 constexpr int kWeekly = 450;                                    // thousandths: the chance of a week that it begins a step that is possible. Ours
 constexpr int kLooks = 20;                                      // days from the start on which nobody chooses yet: the world has to settle first
@@ -118,7 +118,7 @@ std::string States::barred(int path) const {
         const auto& r = data->paths[o];
         if (std::find(q.against.begin(), q.against.end(), int(o)) != q.against.end() || std::find(r.against.begin(), r.against.end(), path) != r.against.end()) return "We have taken another path: " + low(r.title) + ".";
     }
-    if (w.state == Walk::Left && last_.day - w.moved < kAgain) return "We gave this up on " + calendar::words(w.moved) + ". It can be taken up again from " + calendar::words(w.moved + kAgain) + ".";
+    if (w.state == Walk::Left && last_.day - w.moved < kRetry) return "We gave this up on " + calendar::words(w.moved) + ". It can be taken up again from " + calendar::words(w.moved + kRetry) + ".";
     return "";
 }
 std::string States::shut(int i) const {
@@ -135,7 +135,7 @@ std::string States::shut(int i) const {
     }
     if (t.state == Stride::Going) return "Under way. It is done on " + calendar::words(t.due) + ".";
     if (t.state == Stride::Asking) return "We are waiting for an answer.";
-    if (t.state == Stride::Refused && s.asks.empty() && last_.day - t.from < kAgain) return "They said no on " + calendar::words(t.from) + ". We can try again from " + calendar::words(t.from + kAgain) + ".";
+    if (t.state == Stride::Refused && s.asks.empty() && last_.day - t.from < kRetry) return "They said no on " + calendar::words(t.from) + ". We can try again from " + calendar::words(t.from + kRetry) + ".";
     for (auto& [f, words] : s.needs) if (!holds(f, last_)) { size_t k = 0; while (k < f.size() && !f[k].either && holds(f[k], last_) != f[k].no) ++k; return words.empty() ? "Not yet: " + (k < f.size() ? low(said(f[k], q.power, f[k].no)) : std::string("the time is not right")) + "." : "Not yet: " + low(words) + "."; }
     if (s.act >= 0) {
         const auto l = may();
