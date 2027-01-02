@@ -1485,7 +1485,7 @@ std::vector<uint8_t> States::save() const {
         one(w, n);
         for (auto r : data->rifts) rift_(w, r);
     }
-    if (data->own() > 32 || !data->rifts.empty()) {
+    if (data->own() > 32 || !data->rifts.empty() || data->questions.size() > size_t(Data::kLater)) {
         if (data->rifts.empty()) w.out.back() = 'E';
         w.version = 4, w.powers = width();
         auto n = uint32_t(data->own()), m = uint32_t(data->questions.size());

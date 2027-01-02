@@ -601,8 +601,8 @@ public:
     std::string we(int p) const { return p == player ? "we" : the(p); }
     std::string our(int p) const { return p == player ? "our" : "its"; }
 
-    // For how many powers there is room in what is written: 32 as long as there are no more, else as many as there are. had: of the war that was opened last.
-    Seats width() const { return !data || (data->own() <= 32 && data->rifts.empty()) ? Seats{} : Seats{data->own(), int(data->rifts.size())}; }
+    // For how many powers there is room in what is written: 32 as long as there are no more and no question that came later, else as many as there are. had: of the war that was opened last.
+    Seats width() const { return !data || (data->own() <= 32 && data->rifts.empty() && data->questions.size() <= size_t(Data::kLater)) ? Seats{} : Seats{data->own(), int(data->rifts.size())}; }
     Seats had;
     std::vector<uint8_t> save() const;
     bool load(const std::vector<uint8_t>& bytes, std::shared_ptr<const Data> d, std::string* why = nullptr);        // also of a program whose tables had fewer rows, or others. why: what a player can be told when it is a later one's, else empty
