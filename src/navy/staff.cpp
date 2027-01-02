@@ -72,6 +72,14 @@ void Navy::think(const Shore& s, int k) {
     if (!fit(q)) return;
     const bool lost = q.home < 0 || !friendly(s, me, q.home);
     if (q.home >= 0 && lost && q.task.order != Order::Escape && q.task.order != Order::Move) {
+        // Nobody hunts a navy that is at peace: it lies where it is, whoever holds the harbour now, and what is out comes back to the harbour it left. France's, laid up by an armistice, sailed for ever between
+        // neutral harbours, each of which was no more its own than the last.
+        if (!war) {
+            if (q.port >= 0) { q.home = q.port; return; }
+            Task t;
+            t.order = Order::Move, t.port = q.home;
+            return set(k, t, Why::BaseLost, 0);
+        }
         const int near = haven(s, k, false);
         if (near >= 0 && !s.fallen[me] && holder(s, book->ports[size_t(near)]) == me) { Task t; t.order = Order::Move, t.port = near; set(k, t, Why::BaseLost, 0); q.home = near; return; }
         // No port of its own left. The long way to a friend, if ship and fuel are good for it and the captain dares; else a neutral's.
